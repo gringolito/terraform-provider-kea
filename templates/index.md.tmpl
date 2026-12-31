@@ -1,0 +1,45 @@
+---
+page_title: "{{.ProviderShortName}} Provider"
+description: |-
+{{ .Description | plainmarkdown | trimspace | prefixlines "  " }}
+---
+
+# {{.ProviderShortName}} Provider
+
+{{ .Description | trimspace }}
+
+The provider talks to the HTTP control socket of a running Kea server, and every change it makes is
+saved to the server's configuration file with `config-write`. It is tested against Kea 3.0 and 3.2.
+
+## Example Usage
+
+{{ tffile "examples/provider/provider.tf" }}
+
+## The bootstrap file
+
+The provider doesn't install Kea or create its first configuration file. Before the first apply,
+start the DHCPv4 server from a configuration file that has:
+
+- a `control-sockets` entry of type `http`, which is what the provider connects to;
+- the `libdhcp_host_cmds.so` hook library in `hooks-libraries`, needed by
+  `kea_dhcp4_reservation`;
+- the subnets that reservations go in, each with its `id`.
+
+{{ codefile "json" "examples/bootstrap/kea-dhcp4.conf" }}
+
+~> **Create this file only when it is missing.** From the first change on, Kea owns it:
+`config-write` replaces it with the running configuration, which holds what Terraform manages. A
+bootstrap tool that writes the file again reverts those changes on the next restart. Distribution
+packages install a sample file at the same path, so remove the sample when installing Kea, or a
+check for a missing file never creates yours.
+
+`config-write` also drops comments and replaces `<?include?>` directives with the included content.
+The user that runs Kea needs permission to write the file.
+
+## Security
+
+Kea gives every client of the control socket full control of the server. The provider connects over
+plain HTTP, which doesn't protect the password or the configuration in transit, so allow the control
+socket to be reached only from trusted hosts, with a firewall rule.
+
+{{ .SchemaMarkdown | trimspace }}
