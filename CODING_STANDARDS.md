@@ -14,6 +14,18 @@ store them.
 An object that is gone is not an error. `Read` calls `resp.State.RemoveResource`, so the next plan
 creates it again, and `Delete` succeeds when there is nothing left to delete.
 
+### A change the server didn't save is written again
+
+A change that Kea applied but couldn't save would be lost on restart while the plan stays empty.
+Create, Update and Delete pass their outcome to `recordWrite`, which records such a change in
+private state, and `ModifyPlan` calls `planUnsaved` to plan an update that writes it again. While
+that record exists, `Read` keeps a resource the server no longer has, so that the update or destroy
+still runs. This is the one exception to the rule above.
+
+`recordWrite` records an Update or Delete that got no answer in the same way. A Create that got no
+answer leaves nothing in state: if the server applied it, the next apply reports that the object
+exists, and it has to be imported.
+
 ### Equal values don't show up as changes
 
 The server may write a value in another form than the user did: a hardware address in lower case, or
@@ -362,6 +374,10 @@ ended. Fields shared by a run of entries go on the context with `tflog.SetField`
 
 Every call to the server takes the `ctx` Terraform passed in, so that an interrupted run stops
 waiting. The HTTP client also sets a timeout; `http.DefaultClient` has none.
+
+A write is the exception. Canceling stops the wait for the daemon's lock, and a write that has
+started runs to the end, because the server may apply a command nobody waits for. The timeout
+bounds each of its requests.
 
 ### Every goroutine has a way to stop
 
