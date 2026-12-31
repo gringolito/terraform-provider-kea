@@ -1,0 +1,17 @@
+# Binaries and test output
+terraform-provider-kea
+*.test
+*.out
+dist/
+
+# Terraform
+.terraform/
+.terraform.lock.hcl
+*.tfstate
+*.tfstate.backup
+*.tfplan
+
+# Environment and editors
+.env
+.idea/
+.vscode/
