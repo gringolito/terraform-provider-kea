@@ -12,19 +12,9 @@ changes made outside Terraform. Write-only arguments are the exception, because 
 store them.
 
 An object that is gone is not an error. `Read` calls `resp.State.RemoveResource`, so the next plan
-creates it again, and `Delete` succeeds when there is nothing left to delete.
-
-### A change the server didn't save is written again
-
-A change that Kea applied but couldn't save would be lost on restart while the plan stays empty.
-Create, Update and Delete pass their outcome to `recordWrite`, which records such a change in
-private state, and `ModifyPlan` calls `planUnsaved` to plan an update that writes it again. While
-that record exists, `Read` keeps a resource the server no longer has, so that the update or destroy
-still runs. This is the one exception to the rule above.
-
-`recordWrite` records an Update or Delete that got no answer in the same way. A Create that got no
-answer leaves nothing in state: if the server applied it, the next apply reports that the object
-exists, and it has to be imported.
+creates it again, and `Delete` succeeds when there is nothing left to delete. A change Kea may not
+have saved is the exception, described in
+[ADR 0001](docs/adr/0001-write-unsaved-changes-again.md).
 
 ### Equal values don't show up as changes
 
