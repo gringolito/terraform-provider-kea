@@ -214,3 +214,52 @@ func TestDeleteMissingReservation(t *testing.T) {
 	require.NoError(t, err)
 	assertRequests(t, kea, delRequest, writeRequest)
 }
+
+func TestReservationByOtherIdentifiers(t *testing.T) {
+	cases := map[string]struct {
+		key, stored client.ReservationKey
+		field       string
+		sent, kept  string
+	}{
+		"client ID": {
+			client.ReservationKey{SubnetID: 1, ClientID: "01:aa:bb"},
+			client.ReservationKey{SubnetID: 1, ClientID: "01AABB"},
+			"client-id", "01:aa:bb", "01AABB",
+		},
+		"DUID": {
+			client.ReservationKey{SubnetID: 1, DUID: "00:01:aa"},
+			client.ReservationKey{SubnetID: 1, DUID: "00:01:aa"},
+			"duid", "00:01:aa", "00:01:aa",
+		},
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			query := `"arguments": {"subnet-id": 1, "identifier-type": "` + tc.field + `", "identifier": "` + tc.sent +
+				`", "operation-target": "memory"}}`
+			reply := `[{"result": 0, "text": "Host found.", "arguments": {"subnet-id": 1, "` + tc.field + `": "` +
+				tc.kept + `", "hostname": "old"}}]`
+			kea := &fakeKea{replies: map[string][]string{"reservation-get": {reply, reply}}}
+			keaClient := newClient(t, kea)
+
+			found, err := keaClient.FindReservation(t.Context(), tc.key)
+			require.NoError(t, err)
+			assert.Equal(t, client.Reservation{ReservationKey: tc.stored, Hostname: "old"}, found)
+
+			require.NoError(t, keaClient.SetReservation(t.Context(),
+				client.Reservation{ReservationKey: tc.key, Hostname: "new"}))
+			require.NoError(t, keaClient.DeleteReservation(t.Context(), tc.key))
+
+			assertRequests(t, kea,
+				`{"command": "reservation-get", `+query,
+				`{"command": "reservation-get", `+query,
+				`{"command": "reservation-del", `+query,
+				`{"command": "reservation-add", "arguments": {"operation-target": "memory",
+					"reservation": {"subnet-id": 1, "`+tc.field+`": "`+tc.kept+`", "hostname": "new"}}}`,
+				writeRequest,
+				`{"command": "reservation-del", `+query,
+				writeRequest,
+			)
+		})
+	}
+}

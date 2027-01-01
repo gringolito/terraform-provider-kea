@@ -11,6 +11,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework-nettypes/hwtypes"
 	"github.com/hashicorp/terraform-plugin-framework-nettypes/iptypes"
 	"github.com/hashicorp/terraform-plugin-framework-validators/int64validator"
+	"github.com/hashicorp/terraform-plugin-framework-validators/resourcevalidator"
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
@@ -32,10 +33,17 @@ const (
 		"and stays removed if the server rejects the new one."
 )
 
+// The identifier lengths that Kea accepts.
 var (
-	_ resource.ResourceWithConfigure   = &dhcp4ReservationResource{}
-	_ resource.ResourceWithImportState = &dhcp4ReservationResource{}
-	_ resource.ResourceWithModifyPlan  = &dhcp4ReservationResource{}
+	clientIDFormat = hexString{"client ID", 1, 255}
+	duidFormat     = hexString{"DUID", 3, 130}
+)
+
+var (
+	_ resource.ResourceWithConfigure        = &dhcp4ReservationResource{}
+	_ resource.ResourceWithConfigValidators = &dhcp4ReservationResource{}
+	_ resource.ResourceWithImportState      = &dhcp4ReservationResource{}
+	_ resource.ResourceWithModifyPlan       = &dhcp4ReservationResource{}
 )
 
 type dhcp4ReservationResource struct {
@@ -46,6 +54,8 @@ type dhcp4ReservationModel struct {
 	ID        types.String        `tfsdk:"id"`
 	SubnetID  types.Int64         `tfsdk:"subnet_id"`
 	HWAddress hwtypes.MACAddress  `tfsdk:"hw_address"`
+	ClientID  hexValue            `tfsdk:"client_id"`
+	DUID      hexValue            `tfsdk:"duid"`
 	IPAddress iptypes.IPv4Address `tfsdk:"ip_address"`
 	Hostname  types.String        `tfsdk:"hostname"`
 }
@@ -64,14 +74,16 @@ func (r *dhcp4ReservationResource) Schema(
 	_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse,
 ) {
 	resp.Schema = schema.Schema{
-		MarkdownDescription: "A host reservation of the DHCPv4 server, identified by hardware address and " +
-			"stored in the server configuration. The server needs the `libdhcp_host_cmds.so` hook library. " +
+		MarkdownDescription: "A host reservation of the DHCPv4 server, identified by hardware address, " +
+			"client ID or DUID, and stored in the server configuration. Set exactly one of `hw_address`, " +
+			"`client_id` and `duid`. The server needs the `libdhcp_host_cmds.so` hook library. " +
 			"During an update, the server briefly has no reservation for the client.",
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{
-				MarkdownDescription: "`<subnet_id>/hw-address/<hw_address>`.",
-				Computed:            true,
-				PlanModifiers:       []planmodifier.String{stringplanmodifier.UseStateForUnknown()},
+				MarkdownDescription: "`<subnet_id>/hw-address/<hw_address>`, `<subnet_id>/client-id/<client_id>` " +
+					"or `<subnet_id>/duid/<duid>`.",
+				Computed:      true,
+				PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()},
 			},
 			"subnet_id": schema.Int64Attribute{
 				MarkdownDescription: "ID of the subnet the reservation belongs to, from 1 to 4294967294. " +
@@ -84,12 +96,20 @@ func (r *dhcp4ReservationResource) Schema(
 				MarkdownDescription: "Hardware (MAC) address of the client, written as `00:1a:2b:3c:4d:5e`, " +
 					"`00-1a-2b-3c-4d-5e` or `001a.2b3c.4d5e`. " + replaces,
 				CustomType: hwtypes.MACAddressType{},
-				Required:   true,
+				Optional:   true,
 				PlanModifiers: []planmodifier.String{
-					keepEquivalentHWAddress{},
+					keepEquivalent{canonicalHWAddress},
 					stringplanmodifier.RequiresReplace(),
 				},
 			},
+			"client_id": hexAttribute(
+				clientIDFormat,
+				"Client identifier (DHCP option 61) that the client sends, type byte included.",
+			),
+			"duid": hexAttribute(
+				duidFormat,
+				"DUID of a client that sends one in its client identifier (RFC 4361).",
+			),
 			"ip_address": schema.StringAttribute{
 				MarkdownDescription: "IPv4 address reserved for the client. It must be within the subnet.",
 				CustomType:          iptypes.IPv4AddressType{},
@@ -103,6 +123,26 @@ func (r *dhcp4ReservationResource) Schema(
 			},
 		},
 	}
+}
+
+func hexAttribute(accepted hexString, description string) schema.StringAttribute {
+	return schema.StringAttribute{
+		MarkdownDescription: fmt.Sprintf("%s From %d to %d bytes in hexadecimal, written as `01:aa:bb:cc`, "+
+			"`01-aa-bb-cc` or `01aabbcc`. %s", description, accepted.minBytes, accepted.maxBytes, replaces),
+		CustomType: hexType{},
+		Optional:   true,
+		Validators: []validator.String{accepted},
+		PlanModifiers: []planmodifier.String{
+			keepEquivalent{canonicalHex},
+			stringplanmodifier.RequiresReplace(),
+		},
+	}
+}
+
+func (r *dhcp4ReservationResource) ConfigValidators(context.Context) []resource.ConfigValidator {
+	return []resource.ConfigValidator{resourcevalidator.ExactlyOneOf(
+		path.MatchRoot("hw_address"), path.MatchRoot("client_id"), path.MatchRoot("duid"),
+	)}
 }
 
 func (r *dhcp4ReservationResource) Configure(
@@ -242,7 +282,10 @@ func (r *dhcp4ReservationResource) ImportState(
 
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), reservationID(key))...)
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("subnet_id"), int64(key.SubnetID))...)
-	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("hw_address"), key.HWAddress)...)
+
+	kind, value := key.Identifier()
+	attribute := path.Root(strings.ReplaceAll(kind, "-", "_"))
+	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, attribute, value)...)
 }
 
 // key and reservation convert values that the schema has already validated.
@@ -250,6 +293,8 @@ func (m dhcp4ReservationModel) key() client.ReservationKey {
 	return client.ReservationKey{
 		SubnetID:  uint32(m.SubnetID.ValueInt64()), //nolint:gosec // bounded by the subnet_id validator
 		HWAddress: canonicalHWAddress(m.HWAddress.ValueString()),
+		ClientID:  canonicalHex(m.ClientID.ValueString()),
+		DUID:      canonicalHex(m.DUID.ValueString()),
 	}
 }
 
@@ -262,12 +307,29 @@ func (m dhcp4ReservationModel) reservation() client.Reservation {
 }
 
 func newDHCP4ReservationModel(r client.Reservation) *dhcp4ReservationModel {
+	// Kea writes a client ID in upper case without separators.
+	r.ClientID = canonicalHex(r.ClientID)
+
 	model := &dhcp4ReservationModel{
 		ID:        types.StringValue(reservationID(r.ReservationKey)),
 		SubnetID:  types.Int64Value(int64(r.SubnetID)),
-		HWAddress: hwtypes.NewMACAddressValue(r.HWAddress),
+		HWAddress: hwtypes.NewMACAddressNull(),
+		ClientID:  hexValue{types.StringNull()},
+		DUID:      hexValue{types.StringNull()},
 		IPAddress: iptypes.NewIPv4AddressNull(),
 		Hostname:  types.StringNull(),
+	}
+
+	if r.HWAddress != "" {
+		model.HWAddress = hwtypes.NewMACAddressValue(r.HWAddress)
+	}
+
+	if r.ClientID != "" {
+		model.ClientID = hexValue{types.StringValue(r.ClientID)}
+	}
+
+	if r.DUID != "" {
+		model.DUID = hexValue{types.StringValue(r.DUID)}
 	}
 
 	if r.IPAddress != "" {
@@ -294,14 +356,17 @@ func canonicalHWAddress(address string) string {
 }
 
 func reservationID(key client.ReservationKey) string {
-	return fmt.Sprintf("%d/hw-address/%s", key.SubnetID, key.HWAddress)
+	kind, value := key.Identifier()
+
+	return fmt.Sprintf("%d/%s/%s", key.SubnetID, kind, value)
 }
 
 func parseReservationID(id string) (client.ReservationKey, error) {
-	invalid := fmt.Errorf("%q is not of the form <subnet_id>/hw-address/<hw_address>", id)
+	invalid := fmt.Errorf("%q is not of the form <subnet_id>/hw-address/<hw_address>, "+
+		"<subnet_id>/client-id/<client_id> or <subnet_id>/duid/<duid>", id)
 
 	parts := strings.Split(id, "/")
-	if len(parts) != 3 || parts[1] != "hw-address" {
+	if len(parts) != 3 {
 		return client.ReservationKey{}, invalid
 	}
 
@@ -310,34 +375,57 @@ func parseReservationID(id string) (client.ReservationKey, error) {
 		return client.ReservationKey{}, invalid
 	}
 
-	hwAddress, err := net.ParseMAC(parts[2])
-	if err != nil {
+	key := client.ReservationKey{SubnetID: uint32(subnetID)}
+
+	switch parts[1] {
+	case "hw-address":
+		hwAddress, err := net.ParseMAC(parts[2])
+		if err != nil {
+			return client.ReservationKey{}, invalid
+		}
+
+		key.HWAddress = hwAddress.String()
+	case "client-id":
+		if !clientIDFormat.accepts(parts[2]) {
+			return client.ReservationKey{}, invalid
+		}
+
+		key.ClientID = canonicalHex(parts[2])
+	case "duid":
+		if !duidFormat.accepts(parts[2]) {
+			return client.ReservationKey{}, invalid
+		}
+
+		key.DUID = canonicalHex(parts[2])
+	default:
 		return client.ReservationKey{}, invalid
 	}
 
-	return client.ReservationKey{SubnetID: uint32(subnetID), HWAddress: hwAddress.String()}, nil
+	return key, nil
 }
 
-// keepEquivalentHWAddress keeps the state's notation when the configuration
-// writes the same address in another one, so it is neither a change nor a replacement.
-type keepEquivalentHWAddress struct{}
+// keepEquivalent keeps the state's notation when the configuration writes the
+// same identifier in another one, so it is neither a change nor a replacement.
+type keepEquivalent struct {
+	canonical func(string) string
+}
 
-func (keepEquivalentHWAddress) Description(context.Context) string {
+func (keepEquivalent) Description(context.Context) string {
 	return "Ignores changes of notation."
 }
 
-func (m keepEquivalentHWAddress) MarkdownDescription(ctx context.Context) string {
+func (m keepEquivalent) MarkdownDescription(ctx context.Context) string {
 	return m.Description(ctx)
 }
 
-func (keepEquivalentHWAddress) PlanModifyString(
+func (m keepEquivalent) PlanModifyString(
 	_ context.Context, req planmodifier.StringRequest, resp *planmodifier.StringResponse,
 ) {
 	if req.StateValue.IsNull() || req.PlanValue.IsUnknown() {
 		return
 	}
 
-	if canonicalHWAddress(req.PlanValue.ValueString()) == canonicalHWAddress(req.StateValue.ValueString()) {
+	if m.canonical(req.PlanValue.ValueString()) == m.canonical(req.StateValue.ValueString()) {
 		resp.PlanValue = req.StateValue
 	}
 }

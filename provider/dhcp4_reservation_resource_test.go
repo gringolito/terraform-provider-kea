@@ -3,6 +3,7 @@ package provider_test
 import (
 	"fmt"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
@@ -132,7 +133,10 @@ func TestAccDHCP4ReservationImportExisting(t *testing.T) {
 func TestAccDHCP4ReservationInvalidImportID(t *testing.T) {
 	cases := map[string]string{
 		"missing parts":        "6/aa:bb:cc:00:06:01",
-		"another identifier":   "6/duid/aa:bb:cc:00:06:01",
+		"another identifier":   "6/circuit-id/aa:bb:cc:00:06:01",
+		"bad client ID":        "6/client-id/not-hex",
+		"empty client ID":      "6/client-id/",
+		"DUID too short":       "6/duid/aa:bb",
 		"subnet zero":          "0/hw-address/aa:bb:cc:00:06:01",
 		"subnet too large":     "4294967295/hw-address/aa:bb:cc:00:06:01",
 		"bad hardware address": "6/hw-address/not-a-mac",
@@ -293,7 +297,7 @@ func TestAccDHCP4ReservationChangedOutside(t *testing.T) {
 
 	changeOutside := func(ipAddress, hostname string) func() {
 		return func() {
-			deleteReservation(t, 4, hwAddress)
+			deleteReservation(t, 4, "hw-address", hwAddress)
 			addReservation(t, map[string]any{
 				"subnet-id": 4, "hw-address": hwAddress, "ip-address": ipAddress, "hostname": hostname,
 			})
@@ -319,7 +323,7 @@ func TestAccDHCP4ReservationChangedOutside(t *testing.T) {
 			applied(plancheck.ResourceActionUpdate),
 			planned(changeOutside("10.10.4.10", "changed")),
 			applied(plancheck.ResourceActionUpdate),
-			planned(func() { deleteReservation(t, 4, hwAddress) }),
+			planned(func() { deleteReservation(t, 4, "hw-address", hwAddress) }),
 			applied(plancheck.ResourceActionCreate),
 		},
 	})
@@ -374,7 +378,7 @@ func TestAccDHCP4ReservationKeepsOtherSettings(t *testing.T) {
 			},
 			{
 				PreConfig: func() {
-					deleteReservation(t, 5, hwAddress)
+					deleteReservation(t, 5, "hw-address", hwAddress)
 					addReservation(t, map[string]any{
 						"subnet-id": 5, "hw-address": hwAddress, "ip-address": "10.10.5.10",
 						"next-server": "10.10.5.2", "user-context": map[string]any{"owner": "ops"},
@@ -488,5 +492,258 @@ resource "kea_dhcp4_reservation" "test" {
 				Check: checkSubnetEmpty(t, 12),
 			},
 		},
+	})
+}
+
+func identifierConfig(subnetID int, attribute, value, ipAddress string) string {
+	return providerConfig + fmt.Sprintf(`
+resource "kea_dhcp4_reservation" "test" {
+  subnet_id  = %d
+  %s = %q
+  ip_address = %q
+}
+`, subnetID, attribute, value, ipAddress)
+}
+
+// checkOnlyReservation asserts that a subnet holds one reservation, with this identifier.
+func checkOnlyReservation(t *testing.T, subnetID int, stored, ipAddress string) resource.TestCheckFunc {
+	return resource.ComposeAggregateTestCheckFunc(
+		checkReservation(t, subnetID, stored, ipAddress, ""),
+		func(*terraform.State) error {
+			assert.Len(t, reservations(t, runningConfig(t), subnetID), 1)
+			assert.Len(t, reservations(t, savedConfig(t), subnetID), 1)
+
+			return nil
+		},
+	)
+}
+
+func TestAccDHCP4ReservationByOtherIdentifiers(t *testing.T) {
+	cases := map[string]struct {
+		attribute, identifierType string
+		subnetID                  int
+		// The same identifier as configured, in other notations and as Kea writes it.
+		written, dashed, bare, stored string
+		next, nextStored              string
+	}{
+		"client ID": {
+			"client_id", "client-id", 14,
+			"01:aa:bb:cc:14:01", "01-AA-BB-CC-14-01", "01AABBCC1401", "01AABBCC1401",
+			"01AABBCC1402", "01AABBCC1402",
+		},
+		"DUID": {
+			"duid", "duid", 15,
+			"00:01:aa:bb:15:01", "00-01-AA-BB-15-01", "0001AABB1501", "00:01:aa:bb:15:01",
+			"0001AABB1502", "00:01:aa:bb:15:02",
+		},
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			address := fmt.Sprintf("10.10.%d.10", tc.subnetID)
+			moved := fmt.Sprintf("10.10.%d.11", tc.subnetID)
+			config := func(value, ipAddress string) string {
+				return identifierConfig(tc.subnetID, tc.attribute, value, ipAddress)
+			}
+			id := func(value string) string {
+				return fmt.Sprintf("%d/%s/%s", tc.subnetID, tc.identifierType, value)
+			}
+
+			resource.ParallelTest(t, resource.TestCase{
+				ProtoV6ProviderFactories: protoV6ProviderFactories,
+				CheckDestroy:             checkSubnetEmpty(t, tc.subnetID),
+				Steps: []resource.TestStep{
+					{
+						Config: config(tc.written, address),
+						Check: resource.ComposeAggregateTestCheckFunc(
+							checkOnlyReservation(t, tc.subnetID, tc.stored, address),
+							resource.TestCheckResourceAttr(resourceName, "id", id(tc.written)),
+							resource.TestCheckNoResourceAttr(resourceName, "hw_address"),
+						),
+					},
+					{Config: config(tc.dashed, address), ConfigPlanChecks: expectAction(plancheck.ResourceActionNoop)},
+					{Config: config(tc.bare, address), ConfigPlanChecks: expectAction(plancheck.ResourceActionNoop)},
+					{
+						Config:           config(tc.written, moved),
+						ConfigPlanChecks: expectAction(plancheck.ResourceActionUpdate),
+						Check:            checkOnlyReservation(t, tc.subnetID, tc.stored, moved),
+					},
+					{ResourceName: resourceName, ImportState: true, ImportStateVerify: true},
+					// The refresh after this step reads Kea's notation, and the plan has to stay empty.
+					{
+						Config:           config(tc.next, moved),
+						ConfigPlanChecks: expectAction(plancheck.ResourceActionReplace),
+						Check: resource.ComposeAggregateTestCheckFunc(
+							checkOnlyReservation(t, tc.subnetID, tc.nextStored, moved),
+							resource.TestCheckResourceAttr(resourceName, tc.attribute, tc.next),
+						),
+					},
+					{
+						PreConfig: func() {
+							deleteReservation(t, tc.subnetID, tc.identifierType, tc.next)
+							addReservation(t, map[string]any{
+								"subnet-id": tc.subnetID, tc.identifierType: tc.next, "ip-address": address,
+							})
+						},
+						Config:             config(tc.next, moved),
+						PlanOnly:           true,
+						ExpectNonEmptyPlan: true,
+					},
+					{
+						Config:           config(tc.next, moved),
+						ConfigPlanChecks: expectAction(plancheck.ResourceActionUpdate),
+						Check:            checkOnlyReservation(t, tc.subnetID, tc.nextStored, moved),
+					},
+				},
+			})
+		})
+	}
+}
+
+func TestAccDHCP4ReservationImportByOtherIdentifiers(t *testing.T) {
+	cases := map[string]struct {
+		attribute, identifierType   string
+		subnetID                    int
+		existing, imported, written string
+		id                          string
+	}{
+		"client ID": {
+			"client_id", "client-id", 16,
+			"01:aa:bb:cc:16:01", "01AABBCC1601", "01-AA-BB-CC-16-01", "16/client-id/01:aa:bb:cc:16:01",
+		},
+		"DUID": {
+			"duid", "duid", 17,
+			"00:01:aa:bb:17:01", "0001AABB1701", "00-01-AA-BB-17-01", "17/duid/00:01:aa:bb:17:01",
+		},
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			address := fmt.Sprintf("10.10.%d.10", tc.subnetID)
+			config := identifierConfig(tc.subnetID, tc.attribute, tc.written, address)
+
+			resource.ParallelTest(t, resource.TestCase{
+				ProtoV6ProviderFactories: protoV6ProviderFactories,
+				CheckDestroy:             checkSubnetEmpty(t, tc.subnetID),
+				Steps: []resource.TestStep{
+					{
+						PreConfig: func() {
+							addReservation(t, map[string]any{
+								"subnet-id": tc.subnetID, tc.identifierType: tc.existing, "ip-address": address,
+							})
+						},
+						Config:             config,
+						ResourceName:       resourceName,
+						ImportState:        true,
+						ImportStateId:      fmt.Sprintf("%d/%s/%s", tc.subnetID, tc.identifierType, tc.imported),
+						ImportStatePersist: true,
+					},
+					{Config: config, ConfigPlanChecks: expectAction(plancheck.ResourceActionNoop)},
+					{Config: config, Check: resource.TestCheckResourceAttr(resourceName, "id", tc.id)},
+				},
+			})
+		})
+	}
+}
+
+func TestAccDHCP4ReservationIdentifierTypeChange(t *testing.T) {
+	const address = "10.10.18.10"
+
+	step := func(attribute, value, stored string) resource.TestStep {
+		return resource.TestStep{
+			Config:           identifierConfig(18, attribute, value, address),
+			ConfigPlanChecks: expectAction(plancheck.ResourceActionReplace),
+			Check:            checkOnlyReservation(t, 18, stored, address),
+		}
+	}
+	// An identifier that is only known while applying.
+	computed := `
+resource "terraform_data" "duid" {
+  input = "00:01:aa:bb:18:03"
+}
+resource "kea_dhcp4_reservation" "test" {
+  subnet_id  = 18
+  duid       = terraform_data.duid.output
+  ip_address = "` + address + `"
+}
+`
+
+	resource.ParallelTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: protoV6ProviderFactories,
+		CheckDestroy:             checkSubnetEmpty(t, 18),
+		Steps: []resource.TestStep{
+			{Config: identifierConfig(18, "hw_address", "aa:bb:cc:00:18:01", address)},
+			step("client_id", "aa:bb:cc:00:18:01", "AABBCC001801"),
+			step("duid", "aa:bb:cc:00:18:01", "aa:bb:cc:00:18:01"),
+			step("hw_address", "aa:bb:cc:00:18:01", "aa:bb:cc:00:18:01"),
+			{
+				Config: providerConfig + computed,
+				Check:  checkOnlyReservation(t, 18, "00:01:aa:bb:18:03", address),
+			},
+		},
+	})
+}
+
+func TestAccDHCP4ReservationInvalidIdentifiers(t *testing.T) {
+	config := func(identifiers string) string {
+		return providerConfig + fmt.Sprintf(`
+resource "kea_dhcp4_reservation" "test" {
+  subnet_id = 1
+  %s
+}
+`, identifiers)
+	}
+	exactlyOne := "Exactly one of these attributes must be configured"
+
+	expectErrors(t, map[string]struct{ config, message string }{
+		"no identifier": {config(""), exactlyOne},
+		"hardware address and client ID": {
+			config("hw_address = \"aa:bb:cc:00:00:01\"\nclient_id = \"01:02\""), exactlyOne,
+		},
+		"hardware address and DUID": {
+			config("hw_address = \"aa:bb:cc:00:00:01\"\nduid = \"00:01:02\""), exactlyOne,
+		},
+		"client ID and DUID":    {config("client_id = \"01:02\"\nduid = \"00:01:02\""), exactlyOne},
+		"empty client ID":       {config(`client_id = ""`), "Invalid client ID"},
+		"client ID not hex":     {config(`client_id = "laptop"`), "Invalid client ID"},
+		"client ID half a byte": {config(`client_id = "010"`), "Invalid client ID"},
+		"mixed separators":      {config(`client_id = "01:02-03"`), "Invalid client ID"},
+		"client ID too long":    {config(`client_id = "` + strings.Repeat("ab", 256) + `"`), "Invalid client ID"},
+		"DUID of two bytes":     {config(`duid = "00:01"`), "Invalid DUID"},
+		"DUID of 131 bytes":     {config(`duid = "` + strings.Repeat("ab", 131) + `"`), "Invalid DUID"},
+	})
+}
+
+// The shortest and longest identifiers the validators let through are ones Kea takes.
+func TestAccDHCP4ReservationIdentifierLengths(t *testing.T) {
+	config := providerConfig
+	for name, identifier := range map[string]struct {
+		attribute string
+		value     string
+	}{
+		"short_client_id": {"client_id", "19"},
+		"long_client_id":  {"client_id", strings.Repeat("19", 255)},
+		"short_duid":      {"duid", "191919"},
+		"long_duid":       {"duid", strings.Repeat("19", 130)},
+	} {
+		config += fmt.Sprintf(`
+resource "kea_dhcp4_reservation" %q {
+  subnet_id = 19
+  %s = %q
+}
+`, name, identifier.attribute, identifier.value)
+	}
+
+	resource.ParallelTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: protoV6ProviderFactories,
+		CheckDestroy:             checkSubnetEmpty(t, 19),
+		Steps: []resource.TestStep{{
+			Config: config,
+			Check: func(*terraform.State) error {
+				assert.Len(t, reservations(t, savedConfig(t), 19), 4)
+
+				return nil
+			},
+		}},
 	})
 }
