@@ -5,7 +5,28 @@ reservations of the DHCPv4 server; the rest of what is planned is in the
 [open epics](https://github.com/gringolito/terraform-provider-kea/issues?q=is%3Aissue+label%3Atype%3Aepic).
 
 The [provider documentation](docs/index.md) covers the connection settings and the configuration
-file the server has to start from. It is tested against Kea 3.0 and 3.2.
+file the server has to start from.
+
+## Installation
+
+| Requirement | Version    |
+|-------------|------------|
+| Terraform   | >= 1.0     |
+| Kea         | 3.0 or 3.2 |
+
+Add the provider to your configuration and run `terraform init`, which downloads it from the
+[Terraform Registry](https://registry.terraform.io/providers/gringolito/kea/latest):
+
+```hcl
+terraform {
+  required_providers {
+    kea = {
+      source  = "gringolito/kea"
+      version = "~> 0.1"
+    }
+  }
+}
+```
 
 ## Development
 
