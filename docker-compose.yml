@@ -1,0 +1,37 @@
+x-kea: &kea
+  image: docker.cloudsmith.io/isc/docker/kea-dhcp4:${KEA_VERSION:-3.0.5}
+  # The images ship their own configuration files, so the tests use another name.
+  entrypoint:
+    - /bin/sh
+    - -c
+    - >-
+      [ -f /etc/kea/test-dhcp4.conf ] || cp /bootstrap.conf /etc/kea/test-dhcp4.conf;
+      exec kea-dhcp4 -X -c /etc/kea/test-dhcp4.conf
+  healthcheck:
+    test:
+      - CMD
+      - wget
+      - --quiet
+      - --output-document=/dev/null
+      - '--header=Content-Type: application/json'
+      - '--post-data={"command": "version-get"}'
+      - http://127.0.0.1:8000/
+    interval: 2s
+    timeout: 5s
+    retries: 30
+
+services:
+  kea:
+    <<: *kea
+    ports:
+      - 127.0.0.1:8000:8000
+      - 127.0.0.1:8001:8001
+    volumes:
+      - ./testing/kea-dhcp4.conf:/bootstrap.conf:ro
+
+  kea-no-hooks:
+    <<: *kea
+    ports:
+      - 127.0.0.1:8002:8000
+    volumes:
+      - ./testing/kea-dhcp4-no-hooks.conf:/bootstrap.conf:ro

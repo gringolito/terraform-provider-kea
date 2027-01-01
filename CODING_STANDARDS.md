@@ -363,6 +363,10 @@ ended. Fields shared by a run of entries go on the context with `tflog.SetField`
 Every call to the server takes the `ctx` Terraform passed in, so that an interrupted run stops
 waiting. The HTTP client also sets a timeout; `http.DefaultClient` has none.
 
+A write is the exception. Canceling stops the wait for the daemon's lock, and a write that has
+started runs to the end, because the server may apply a command nobody waits for. The timeout
+bounds each of its requests.
+
 ### Every goroutine has a way to stop
 
 Before starting a goroutine, know what ends it, usually a canceled `context.Context` or a closed
