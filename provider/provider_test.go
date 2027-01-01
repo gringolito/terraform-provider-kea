@@ -245,6 +245,12 @@ resource "kea_dhcp4_reservation" "test" {
   hw_address = "aa:bb:cc:00:%02d:01"
   ip_address = "10.10.%d.10"
 }
+
+# Reading a subnet asks for the whole configuration, which holds the passwords.
+resource "kea_dhcp4_subnet" "test" {
+  subnet_id = 115
+  subnet    = "10.115.0.0/24"
+}
 `, subnetID, subnetID, subnetID),
 				ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: planChecks},
 				Check: func(state *terraform.State) error {
