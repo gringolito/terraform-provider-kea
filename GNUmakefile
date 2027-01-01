@@ -20,7 +20,10 @@ fmt:
 unit-tests:
 	go test -race -timeout=120s ./...
 
-testacc-up:
+testing/certs/server.pem: testing/certs.sh
+	./testing/certs.sh
+
+testacc-up: testing/certs/server.pem
 	docker compose up --detach --wait
 
 testacc:

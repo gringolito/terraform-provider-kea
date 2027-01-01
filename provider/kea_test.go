@@ -28,6 +28,12 @@ const (
 	keaAddress        = "http://127.0.0.1:8000"
 	keaAuthAddress    = "http://127.0.0.1:8001"
 	keaNoHooksAddress = "http://127.0.0.1:8002"
+	// HTTPS with basic authentication, with a client certificate, and with both.
+	keaTLSAuthAddress     = "https://127.0.0.1:8003"
+	keaTLSCertAddress     = "https://127.0.0.1:8004"
+	keaTLSCertAuthAddress = "https://127.0.0.1:8005"
+	// keaSocketRelay carries bytes to and from the UNIX socket of Kea.
+	keaSocketRelay = "127.0.0.1:8006"
 
 	keaConfigFile = "/etc/kea/test-dhcp4.conf"
 

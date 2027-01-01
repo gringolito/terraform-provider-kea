@@ -53,8 +53,8 @@ func expectErrors(t *testing.T, cases map[string]struct{ config, message string 
 func clearConnectionEnv(t *testing.T) {
 	t.Helper()
 
-	for _, name := range []string{"KEA_DHCP4_ADDRESS", "KEA_DHCP4_USERNAME", "KEA_DHCP4_PASSWORD"} {
-		t.Setenv(name, "")
+	for _, suffix := range []string{"ADDRESS", "USERNAME", "PASSWORD", "CA_CERT", "CLIENT_CERT", "CLIENT_KEY"} {
+		t.Setenv("KEA_DHCP4_"+suffix, "")
 	}
 }
 
@@ -77,7 +77,7 @@ func TestAccProviderErrors(t *testing.T) {
 			"Unknown connection setting",
 		},
 		"address of another scheme": {
-			providerBlock(`dhcp4 { address = "https://127.0.0.1:8000" }`) + otherSubnetReservation,
+			providerBlock(`dhcp4 { address = "ftp://127.0.0.1:8000" }`) + otherSubnetReservation,
 			"Invalid server address",
 		},
 		"user name without password": {
@@ -181,55 +181,74 @@ resource "kea_dhcp4_reservation" "test" {
 	}
 }
 
-func TestProviderPasswordIsSensitive(t *testing.T) {
+func TestProviderSecretsAreSensitive(t *testing.T) {
 	response := &fwprovider.SchemaResponse{}
 	provider.New("test")().Schema(t.Context(), fwprovider.SchemaRequest{}, response)
 
 	block, ok := response.Schema.Blocks["dhcp4"].(schema.SingleNestedBlock)
 	require.True(t, ok)
 	assert.True(t, block.Attributes["password"].IsSensitive())
+	assert.True(t, block.Attributes["client_key"].IsSensitive())
 }
 
 func TestAccProviderPasswordStaysSecret(t *testing.T) {
-	const password = "Distinctive-Passw0rd-9f3a"
-
-	logFile := filepath.Join(t.TempDir(), "terraform.log")
-
 	clearConnectionEnv(t)
 	t.Setenv("KEA_DHCP4_ADDRESS", keaAuthAddress)
 	t.Setenv("KEA_DHCP4_USERNAME", "leakcheck")
-	t.Setenv("KEA_DHCP4_PASSWORD", password)
+	t.Setenv("KEA_DHCP4_PASSWORD", leakPassword)
+
+	assertSecretsStayOut(t, providerBlock(""), 11, passwordForms(), true)
+}
+
+const leakPassword = "Distinctive-Passw0rd-9f3a"
+
+func passwordForms() []string {
+	return []string{leakPassword, base64.StdEncoding.EncodeToString([]byte("leakcheck:" + leakPassword))}
+}
+
+// assertSecretsStayOut applies a reservation with TF_LOG at TRACE and searches
+// the state and the logs for secrets, and the plan too when checkPlan is set.
+// A plan holds the variables and the provider configuration as written, so that
+// only secrets from the environment stay out of it. The test framework logs the
+// configuration, which therefore takes its secrets from variables.
+func assertSecretsStayOut(t *testing.T, providerConfig string, subnetID int, secrets []string, checkPlan bool) {
+	t.Helper()
+
+	logFile := filepath.Join(t.TempDir(), "terraform.log")
+
 	t.Setenv("TF_LOG", "TRACE")
 	t.Setenv("TF_ACC_LOG_PATH", logFile)
 
-	secrets := []string{password, base64.StdEncoding.EncodeToString([]byte("leakcheck:" + password))}
 	assertNoSecret := func(where string, content []byte) {
 		t.Helper()
 
-		for _, secret := range secrets {
-			assert.False(t, bytes.Contains(content, []byte(secret)), "the password is in the %s", where)
+		for i, secret := range secrets {
+			assert.False(t, bytes.Contains(content, []byte(secret)), "secret %d is in the %s", i, where)
 		}
+	}
+
+	var planChecks []plancheck.PlanCheck
+	if checkPlan {
+		planChecks = []plancheck.PlanCheck{planCheck(func(plan any) {
+			encoded, err := json.Marshal(plan)
+			require.NoError(t, err)
+			assertNoSecret("plan", encoded)
+		})}
 	}
 
 	resource.Test(t, resource.TestCase{
 		ProtoV6ProviderFactories: protoV6ProviderFactories,
-		CheckDestroy:             checkSubnetEmpty(t, 11),
+		CheckDestroy:             checkSubnetEmpty(t, subnetID),
 		Steps: []resource.TestStep{
 			{
-				Config: providerBlock("") + `
+				Config: providerConfig + fmt.Sprintf(`
 resource "kea_dhcp4_reservation" "test" {
-  subnet_id  = 11
-  hw_address = "aa:bb:cc:00:11:01"
-  ip_address = "10.10.11.10"
+  subnet_id  = %d
+  hw_address = "aa:bb:cc:00:%02d:01"
+  ip_address = "10.10.%d.10"
 }
-`,
-				ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{
-					planCheck(func(plan any) {
-						encoded, err := json.Marshal(plan)
-						require.NoError(t, err)
-						assertNoSecret("plan", encoded)
-					}),
-				}},
+`, subnetID, subnetID, subnetID),
+				ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: planChecks},
 				Check: func(state *terraform.State) error {
 					assertNoSecret("state", []byte(state.String()))
 

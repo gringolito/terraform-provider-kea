@@ -123,6 +123,8 @@ func TestNewRejectsAddresses(t *testing.T) {
 	cases := map[string]string{ //nolint:gosec // a made-up password that must not be echoed
 		"without a scheme":      "kea.example.com:8000",
 		"with another scheme":   "ftp://kea.example.com",
+		"of a relative socket":  "unix://run/kea.sock",
+		"of no socket":          "unix://",
 		"without a host":        "http://",
 		"that are not URLs":     "http://[::1",
 		"with no content":       "",
