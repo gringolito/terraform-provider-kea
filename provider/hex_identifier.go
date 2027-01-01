@@ -42,37 +42,45 @@ func canonicalHex(value string) string {
 	return net.HardwareAddr(decoded).String()
 }
 
-// hexString validates a string of minBytes to maxBytes bytes written in hexadecimal.
-type hexString struct {
+// hexFormat validates a string of minBytes to maxBytes bytes written in hexadecimal.
+type hexFormat struct {
 	name               string
 	minBytes, maxBytes int
 }
 
-func (v hexString) accepts(value string) bool {
+// parse returns value in canonical notation.
+func (v hexFormat) parse(value string) (string, error) {
 	decoded, ok := parseHex(value)
+	if !ok || len(decoded) < v.minBytes || len(decoded) > v.maxBytes {
+		return "", fmt.Errorf("%q is not %d to %d bytes in hexadecimal, such as 01:aa:bb:cc, 01-aa-bb-cc or 01aabbcc",
+			value, v.minBytes, v.maxBytes)
+	}
 
-	return ok && len(decoded) >= v.minBytes && len(decoded) <= v.maxBytes
+	return canonicalHex(value), nil
 }
 
-func (v hexString) Description(context.Context) string {
+func (v hexFormat) Description(context.Context) string {
 	return fmt.Sprintf("%d to %d bytes in hexadecimal", v.minBytes, v.maxBytes)
 }
 
-func (v hexString) MarkdownDescription(ctx context.Context) string {
+func (v hexFormat) MarkdownDescription(ctx context.Context) string {
 	return v.Description(ctx)
 }
 
-func (v hexString) ValidateString(ctx context.Context, req validator.StringRequest, resp *validator.StringResponse) {
+func (v hexFormat) ValidateString(_ context.Context, req validator.StringRequest, resp *validator.StringResponse) {
 	if req.ConfigValue.IsNull() || req.ConfigValue.IsUnknown() {
 		return
 	}
 
-	if !v.accepts(req.ConfigValue.ValueString()) {
-		resp.Diagnostics.AddAttributeError(req.Path, "Invalid "+v.name, fmt.Sprintf(
-			"%q is not %s, such as 01:aa:bb:cc, 01-aa-bb-cc or 01aabbcc.",
-			req.ConfigValue.ValueString(), v.Description(ctx)))
+	if _, err := v.parse(req.ConfigValue.ValueString()); err != nil {
+		resp.Diagnostics.AddAttributeError(req.Path, "Invalid "+v.name, err.Error()+".")
 	}
 }
+
+var (
+	_ basetypes.StringTypable                    = hexType{}
+	_ basetypes.StringValuableWithSemanticEquals = hexValue{}
+)
 
 // hexType is a string of bytes, equal to the same bytes in another notation.
 type hexType struct {

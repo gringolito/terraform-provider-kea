@@ -592,7 +592,11 @@ func TestAccDHCP4ReservationByOtherIdentifiers(t *testing.T) {
 					{
 						Config:           config(tc.next, moved),
 						ConfigPlanChecks: expectAction(plancheck.ResourceActionUpdate),
-						Check:            checkOnlyReservation(t, tc.subnetID, tc.nextStored, moved),
+						// This state comes from a refresh, so it shows that reading keeps the notation.
+						Check: resource.ComposeAggregateTestCheckFunc(
+							checkOnlyReservation(t, tc.subnetID, tc.nextStored, moved),
+							resource.TestCheckResourceAttr(resourceName, tc.attribute, tc.next),
+						),
 					},
 				},
 			})
@@ -708,6 +712,7 @@ resource "kea_dhcp4_reservation" "test" {
 		"client ID not hex":     {config(`client_id = "laptop"`), "Invalid client ID"},
 		"client ID half a byte": {config(`client_id = "010"`), "Invalid client ID"},
 		"mixed separators":      {config(`client_id = "01:02-03"`), "Invalid client ID"},
+		"single-digit groups":   {config(`client_id = "1:2"`), "Invalid client ID"},
 		"client ID too long":    {config(`client_id = "` + strings.Repeat("ab", 256) + `"`), "Invalid client ID"},
 		"DUID of two bytes":     {config(`duid = "00:01"`), "Invalid DUID"},
 		"DUID of 131 bytes":     {config(`duid = "` + strings.Repeat("ab", 131) + `"`), "Invalid DUID"},

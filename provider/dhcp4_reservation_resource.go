@@ -35,8 +35,8 @@ const (
 
 // The identifier lengths that Kea accepts.
 var (
-	clientIDFormat = hexString{"client ID", 1, 255}
-	duidFormat     = hexString{"DUID", 3, 130}
+	clientIDFormat = hexFormat{"client ID", 1, 255}
+	duidFormat     = hexFormat{"DUID", 3, 130}
 )
 
 var (
@@ -125,7 +125,7 @@ func (r *dhcp4ReservationResource) Schema(
 	}
 }
 
-func hexAttribute(accepted hexString, description string) schema.StringAttribute {
+func hexAttribute(accepted hexFormat, description string) schema.StringAttribute {
 	return schema.StringAttribute{
 		MarkdownDescription: fmt.Sprintf("%s From %d to %d bytes in hexadecimal, written as `01:aa:bb:cc`, "+
 			"`01-aa-bb-cc` or `01aabbcc`. %s", description, accepted.minBytes, accepted.maxBytes, replaces),
@@ -280,12 +280,8 @@ func (r *dhcp4ReservationResource) ImportState(
 		return
 	}
 
-	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), reservationID(key))...)
-	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("subnet_id"), int64(key.SubnetID))...)
-
-	kind, value := key.Identifier()
-	attribute := path.Root(strings.ReplaceAll(kind, "-", "_"))
-	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, attribute, value)...)
+	model := newDHCP4ReservationModel(client.Reservation{ReservationKey: key})
+	resp.Diagnostics.Append(resp.State.Set(ctx, model)...)
 }
 
 // key and reservation convert values that the schema has already validated.
@@ -386,22 +382,14 @@ func parseReservationID(id string) (client.ReservationKey, error) {
 
 		key.HWAddress = hwAddress.String()
 	case "client-id":
-		if !clientIDFormat.accepts(parts[2]) {
-			return client.ReservationKey{}, invalid
-		}
-
-		key.ClientID = canonicalHex(parts[2])
+		key.ClientID, err = clientIDFormat.parse(parts[2])
 	case "duid":
-		if !duidFormat.accepts(parts[2]) {
-			return client.ReservationKey{}, invalid
-		}
-
-		key.DUID = canonicalHex(parts[2])
+		key.DUID, err = duidFormat.parse(parts[2])
 	default:
 		return client.ReservationKey{}, invalid
 	}
 
-	return key, nil
+	return key, err
 }
 
 // keepEquivalent keeps the state's notation when the configuration writes the
@@ -421,7 +409,7 @@ func (m keepEquivalent) MarkdownDescription(ctx context.Context) string {
 func (m keepEquivalent) PlanModifyString(
 	_ context.Context, req planmodifier.StringRequest, resp *planmodifier.StringResponse,
 ) {
-	if req.StateValue.IsNull() || req.PlanValue.IsUnknown() {
+	if req.StateValue.IsNull() || req.PlanValue.IsNull() || req.PlanValue.IsUnknown() {
 		return
 	}
 
