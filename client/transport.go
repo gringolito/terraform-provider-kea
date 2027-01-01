@@ -3,7 +3,6 @@ package client
 import (
 	"bytes"
 	"context"
-	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
 	"errors"
@@ -12,20 +11,10 @@ import (
 	"net/http"
 )
 
-// answer is what Kea replies to a command.
 type answer struct {
 	Result    int             `json:"result"`
 	Text      string          `json:"text"`
 	Arguments json.RawMessage `json:"arguments"`
-}
-
-func newHTTPClient(config *tls.Config) *http.Client {
-	httpClient := &http.Client{Timeout: requestTimeout}
-	if config != nil {
-		httpClient.Transport = &http.Transport{Proxy: http.ProxyFromEnvironment, TLSClientConfig: config}
-	}
-
-	return httpClient
 }
 
 func (c *Client) exchangeHTTP(ctx context.Context, name string, body []byte) (answer, error) {
@@ -84,26 +73,35 @@ func (c *Client) explainTLS(err error) error {
 		return err
 	}
 
-	if c.tls != nil && len(c.tls.Certificates) > 0 {
-		return fmt.Errorf("the server didn't accept the client certificate: %w", err)
-	}
+	configured := c.tls != nil && len(c.tls.Certificates) > 0
 
-	// TLS 1.3 has an alert for a missing certificate, and TLS 1.2 doesn't.
 	switch alert.Err.Error() {
-	case "tls: certificate required":
-		return fmt.Errorf("the server requires a client certificate and none is configured: %w", err)
+	// TLS 1.3 has an alert for a missing certificate, and TLS 1.2 doesn't.
 	case "tls: handshake failure":
 		return fmt.Errorf("the server refused the TLS connection, "+
-			"possibly because it requires a client certificate: %w", err)
+			"possibly because of a missing or unaccepted client certificate: %w", err)
+	case "tls: certificate required":
+		if !configured {
+			return fmt.Errorf("the server requires a client certificate and none is configured: %w", err)
+		}
+	case "tls: bad certificate", "tls: unsupported certificate", "tls: revoked certificate",
+		"tls: expired certificate", "tls: unknown certificate", "tls: unknown certificate authority",
+		// OpenSSL sends this when the signature on the certificate doesn't verify.
+		"tls: error decrypting message":
+		if !configured {
+			return err
+		}
 	default:
 		return err
 	}
+
+	return fmt.Errorf("the server didn't accept the client certificate: %w", err)
 }
 
 // exchangeUnix sends one command over its own connection, which Kea closes
 // after answering.
 func (c *Client) exchangeUnix(ctx context.Context, name string, body []byte) (reply answer, err error) {
-	ctx, cancel := context.WithTimeout(ctx, requestTimeout)
+	ctx, cancel := context.WithTimeout(ctx, c.timeout)
 	defer cancel()
 
 	conn, err := (&net.Dialer{}).DialContext(ctx, "unix", c.socket)

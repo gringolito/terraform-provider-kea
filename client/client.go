@@ -84,13 +84,13 @@ func (e *UnsavedError) Unwrap() error {
 // Client sends commands to one Kea daemon. Share one Client per daemon, because
 // it is what keeps two changes from running at the same time.
 type Client struct {
-	address string
-	// socket is the path of a UNIX socket, and is empty for HTTP and HTTPS.
+	address  string
 	socket   string
 	username string
 	password string
 	tls      *tls.Config
 	http     *http.Client
+	timeout  time.Duration
 
 	// writing is a lock that a canceled caller can stop waiting for.
 	writing chan struct{}
@@ -104,13 +104,19 @@ func WithBasicAuth(username, password string) Option {
 }
 
 // WithTLSConfig sets the trusted authorities and the client certificate for HTTPS.
+// It and WithHTTPClient each replace the HTTP client, so the last one wins.
 func WithTLSConfig(config *tls.Config) Option {
-	return func(c *Client) { c.tls = config }
+	return func(c *Client) {
+		c.tls = config
+		c.http = &http.Client{
+			Timeout:   c.timeout,
+			Transport: &http.Transport{Proxy: http.ProxyFromEnvironment, TLSClientConfig: config},
+		}
+	}
 }
 
-// WithHTTPClient replaces the HTTP client, along with what WithTLSConfig sets on it.
 func WithHTTPClient(httpClient *http.Client) Option {
-	return func(c *Client) { c.http = httpClient }
+	return func(c *Client) { c.tls, c.http = nil, httpClient }
 }
 
 // New returns a client for the control socket at address, which is
@@ -126,6 +132,8 @@ func New(address string, opts ...Option) (*Client, error) {
 
 	c := &Client{
 		address: address,
+		http:    &http.Client{Timeout: requestTimeout},
+		timeout: requestTimeout,
 		writing: make(chan struct{}, 1),
 	}
 	if parsed.Scheme == "unix" {
@@ -134,10 +142,6 @@ func New(address string, opts ...Option) (*Client, error) {
 
 	for _, opt := range opts {
 		opt(c)
-	}
-
-	if c.http == nil {
-		c.http = newHTTPClient(c.tls)
 	}
 
 	return c, nil

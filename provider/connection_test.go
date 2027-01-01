@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -28,7 +29,6 @@ func testCert(t *testing.T, name string) string {
 	return string(content)
 }
 
-// dhcp4Block writes the settings, given as pairs of name and value, in a provider block.
 func dhcp4Block(settings ...string) string {
 	var attributes strings.Builder
 
@@ -213,6 +213,11 @@ func TestAccProviderSettingsThatDontFit(t *testing.T) {
 			provider:    dhcp4Block("address", socket),
 			message:     "ignore KEA_DHCP4_CLIENT_KEY",
 		},
+		"user name from the environment with a UNIX socket": {
+			environment: map[string]string{"KEA_DHCP4_USERNAME": "admin"},
+			provider:    dhcp4Block("address", socket),
+			message:     "ignore KEA_DHCP4_USERNAME",
+		},
 		"client certificate without a key": {
 			provider: dhcp4Block("address", https, "client_cert", clientCert),
 			message:  "Set both `client_cert` and `client_key`, or neither.",
@@ -247,6 +252,48 @@ func TestAccProviderSettingsThatDontFit(t *testing.T) {
 				},
 			})
 		})
+	}
+}
+
+// keyLines are the lines of a private key. A log or an error may escape or wrap
+// the key, so each line is searched on its own.
+func keyLines(key string) []string {
+	var lines []string
+
+	for line := range strings.Lines(key) {
+		if !strings.HasPrefix(line, "-----") {
+			lines = append(lines, strings.TrimSpace(line))
+		}
+	}
+
+	return lines
+}
+
+func TestAccProviderRefusedPrivateKeyStaysSecret(t *testing.T) {
+	key := testCert(t, "other-client.key")
+	logFile := filepath.Join(t.TempDir(), "terraform.log")
+
+	clearConnectionEnv(t)
+	t.Setenv("KEA_DHCP4_CLIENT_KEY", key)
+	t.Setenv("TF_LOG", "TRACE")
+	t.Setenv("TF_ACC_LOG_PATH", logFile)
+
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: protoV6ProviderFactories,
+		Steps: []resource.TestStep{{
+			Config: dhcp4Block("address", keaTLSCertAddress, "client_cert", testCert(t, "client.pem")) +
+				otherSubnetReservation,
+			PlanOnly:    true,
+			ExpectError: errorText("private key does not match public key"),
+		}},
+	})
+
+	logs, err := os.ReadFile(logFile) //nolint:gosec // a path this test chose
+	require.NoError(t, err)
+	require.Contains(t, string(logs), "private key does not match public key", "the logs weren't captured")
+
+	for i, line := range keyLines(key) {
+		assert.NotContains(t, string(logs), line, "line %d of the key is in the logs", i)
 	}
 }
 
@@ -301,14 +348,7 @@ provider "kea" {
 
 			clearConnectionEnv(t)
 
-			secrets := passwordForms()
-			// A log may escape the line breaks of a key, so each line is searched on its own.
-			for line := range strings.Lines(key) {
-				if !strings.HasPrefix(line, "-----") {
-					secrets = append(secrets, strings.TrimSpace(line))
-				}
-			}
-
+			secrets := append(passwordForms(), keyLines(key)...)
 			require.Greater(t, len(secrets), 10)
 
 			config := tc.configure(t, testCert(t, "ca.pem"), testCert(t, "client.pem"), key)

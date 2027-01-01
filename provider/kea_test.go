@@ -25,10 +25,9 @@ import (
 
 // The servers of docker-compose.yml.
 const (
-	keaAddress        = "http://127.0.0.1:8000"
-	keaAuthAddress    = "http://127.0.0.1:8001"
-	keaNoHooksAddress = "http://127.0.0.1:8002"
-	// HTTPS with basic authentication, with a client certificate, and with both.
+	keaAddress            = "http://127.0.0.1:8000"
+	keaAuthAddress        = "http://127.0.0.1:8001"
+	keaNoHooksAddress     = "http://127.0.0.1:8002"
 	keaTLSAuthAddress     = "https://127.0.0.1:8003"
 	keaTLSCertAddress     = "https://127.0.0.1:8004"
 	keaTLSCertAuthAddress = "https://127.0.0.1:8005"

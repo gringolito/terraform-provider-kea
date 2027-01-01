@@ -1,12 +1,14 @@
 package client_test
 
 import (
+	"cmp"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/json"
 	"io"
 	"log"
@@ -42,7 +44,7 @@ func newTLSServer(t *testing.T, handler http.Handler, configure func(*tls.Config
 	return server.URL, roots
 }
 
-func selfSigned(t *testing.T) (tls.Certificate, *x509.CertPool) {
+func selfSigned(t *testing.T, name string) (tls.Certificate, *x509.CertPool) {
 	t.Helper()
 
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
@@ -50,6 +52,7 @@ func selfSigned(t *testing.T) (tls.Certificate, *x509.CertPool) {
 
 	template := &x509.Certificate{
 		SerialNumber: big.NewInt(1),
+		Subject:      pkix.Name{CommonName: name},
 		NotBefore:    time.Now().Add(-time.Hour),
 		NotAfter:     time.Now().Add(time.Hour),
 		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
@@ -67,16 +70,44 @@ func selfSigned(t *testing.T) (tls.Certificate, *x509.CertPool) {
 	return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}, pool
 }
 
-func TestHTTPS(t *testing.T) {
-	trusted, trustedPool := selfSigned(t)
-	untrusted, otherPool := selfSigned(t)
-	requireClientCertificate := func(version uint16) func(*tls.Config) {
-		return func(config *tls.Config) {
-			config.ClientAuth = tls.RequireAndVerifyClientCert
-			config.ClientCAs = trustedPool
-			config.MaxVersion = version
-		}
+// deleteOverTLS sends a command to a server set up by configure, trusting roots,
+// or the server's own certificate when roots is nil.
+func deleteOverTLS(
+	t *testing.T, configure func(*tls.Config), roots *x509.CertPool, certificates ...tls.Certificate,
+) error {
+	t.Helper()
+
+	url, serverRoots := newTLSServer(t, &fakeKea{}, configure)
+
+	c, err := client.New(url, client.WithTLSConfig(&tls.Config{
+		MinVersion: tls.VersionTLS12, RootCAs: cmp.Or(roots, serverRoots), Certificates: certificates,
+	}))
+	require.NoError(t, err)
+
+	return c.DeleteReservation(t.Context(), key)
+}
+
+func requireClientCertificate(trusted *x509.CertPool, maxVersion uint16) func(*tls.Config) {
+	return func(config *tls.Config) {
+		config.ClientAuth = tls.RequireAndVerifyClientCert
+		config.ClientCAs = trusted
+		config.MaxVersion = maxVersion
 	}
+}
+
+func TestHTTPS(t *testing.T) {
+	certificate, trusted := selfSigned(t, "CA")
+
+	require.NoError(t, deleteOverTLS(t, func(*tls.Config) {}, nil))
+	require.NoError(t, deleteOverTLS(t, requireClientCertificate(trusted, 0), nil, certificate))
+}
+
+func TestHTTPSRefused(t *testing.T) {
+	_, trusted := selfSigned(t, "CA")
+	// The same name makes Go send it, and the server refuse its signature.
+	untrusted, otherRoots := selfSigned(t, "CA")
+	// Go keeps back a certificate of an authority the server doesn't name.
+	unnamed, _ := selfSigned(t, "another CA")
 
 	cases := map[string]struct {
 		server      func(*tls.Config)
@@ -84,55 +115,94 @@ func TestHTTPS(t *testing.T) {
 		certificate []tls.Certificate
 		message     string
 	}{
-		"server signed by the CA": {
-			server: func(*tls.Config) {},
-		},
 		"server signed by another CA": {
 			server:  func(*tls.Config) {},
-			roots:   otherPool,
+			roots:   otherRoots,
 			message: "the server certificate isn't signed by a trusted CA",
 		},
-		"client certificate": {
-			server:      requireClientCertificate(0),
-			certificate: []tls.Certificate{trusted},
-		},
 		"client certificate missing": {
-			server:  requireClientCertificate(0),
+			server:  requireClientCertificate(trusted, 0),
 			message: "the server requires a client certificate and none is configured",
 		},
 		"client certificate missing, TLS 1.2": {
-			server:  requireClientCertificate(tls.VersionTLS12),
-			message: "the server refused the TLS connection, possibly because it requires a client certificate",
+			server:  requireClientCertificate(trusted, tls.VersionTLS12),
+			message: "possibly because of a missing or unaccepted client certificate",
 		},
 		"client certificate of another CA": {
-			server:      requireClientCertificate(0),
+			server:      requireClientCertificate(trusted, 0),
 			certificate: []tls.Certificate{untrusted},
+			message:     "the server didn't accept the client certificate",
+		},
+		"client certificate of an authority the server doesn't name": {
+			server:      requireClientCertificate(trusted, 0),
+			certificate: []tls.Certificate{unnamed},
 			message:     "the server didn't accept the client certificate",
 		},
 	}
 
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			url, roots := newTLSServer(t, &fakeKea{}, tc.server)
-			if tc.roots != nil {
-				roots = tc.roots
-			}
-
-			c, err := client.New(url, client.WithTLSConfig(&tls.Config{
-				MinVersion: tls.VersionTLS12, RootCAs: roots, Certificates: tc.certificate,
-			}))
-			require.NoError(t, err)
-
-			err = c.DeleteReservation(t.Context(), key)
-			if tc.message == "" {
-				require.NoError(t, err)
-
-				return
-			}
-
-			require.ErrorContains(t, err, tc.message)
+			require.ErrorContains(t, deleteOverTLS(t, tc.server, tc.roots, tc.certificate...), tc.message)
 		})
 	}
+}
+
+// A server certificate of a public authority needs no TLS setting at all.
+func TestHTTPSWithoutTLSSettingsNamesTheMissingCertificate(t *testing.T) {
+	_, trusted := selfSigned(t, "CA")
+	url, roots := newTLSServer(t, &fakeKea{}, requireClientCertificate(trusted, 0))
+
+	c, err := client.New(url, client.WithHTTPClient(&http.Client{Transport: &http.Transport{
+		TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: roots},
+	}}))
+	require.NoError(t, err)
+
+	err = c.DeleteReservation(t.Context(), key)
+
+	require.ErrorContains(t, err, "the server requires a client certificate and none is configured")
+}
+
+func TestHTTPSServerThatNeverAnswersLeavesTheChangeInDoubt(t *testing.T) {
+	release := make(chan struct{})
+	url, roots := newTLSServer(t, http.HandlerFunc(func(http.ResponseWriter, *http.Request) { <-release }),
+		func(*tls.Config) {})
+
+	// Closing the server waits for its handlers, so this runs first.
+	t.Cleanup(func() { close(release) })
+
+	c, err := client.New(url, client.WithTimeout(50*time.Millisecond),
+		client.WithTLSConfig(&tls.Config{MinVersion: tls.VersionTLS12, RootCAs: roots}))
+	require.NoError(t, err)
+
+	err = c.DeleteReservation(t.Context(), key)
+
+	require.ErrorAs(t, err, new(*client.UnansweredError))
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+}
+
+func TestOtherTLSAlertsAreNotBlamedOnTheClientCertificate(t *testing.T) {
+	certificate, _ := selfSigned(t, "CA")
+
+	err := deleteOverTLS(t, func(config *tls.Config) {
+		config.MinVersion, config.MaxVersion = tls.VersionTLS10, tls.VersionTLS11 //nolint:gosec // to be refused
+	}, nil, certificate)
+
+	require.ErrorContains(t, err, "protocol version not supported")
+	assert.NotContains(t, err.Error(), "client certificate")
+}
+
+func TestUnixSocketThatNeverAnswersLeavesTheChangeInDoubt(t *testing.T) {
+	release := make(chan struct{})
+
+	t.Cleanup(func() { close(release) })
+
+	c, err := client.New(listenUnix(t, func(net.Conn) { <-release }), client.WithTimeout(50*time.Millisecond))
+	require.NoError(t, err)
+
+	err = c.DeleteReservation(t.Context(), key)
+
+	require.ErrorAs(t, err, new(*client.UnansweredError))
+	require.ErrorIs(t, err, context.DeadlineExceeded)
 }
 
 // listenUnix serves each connection to a UNIX socket with serve and returns the socket's address.

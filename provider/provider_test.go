@@ -206,8 +206,6 @@ func passwordForms() []string {
 	return []string{leakPassword, base64.StdEncoding.EncodeToString([]byte("leakcheck:" + leakPassword))}
 }
 
-// assertSecretsStayOut applies a reservation with TF_LOG at TRACE and searches
-// the state and the logs for secrets, and the plan too when checkPlan is set.
 // A plan holds the variables and the provider configuration as written, so that
 // only secrets from the environment stay out of it. The test framework logs the
 // configuration, which therefore takes its secrets from variables.
