@@ -35,15 +35,11 @@ start the DHCPv4 server from a configuration file that has:
 
 - a `control-sockets` entry of type `http`, which is what the provider connects to;
 - the `libdhcp_host_cmds.so` hook library in `hooks-libraries`, needed by
-  `kea_dhcp4_reservation`;
-- the subnets that reservations go in, each with its `id`.
+  `kea_dhcp4_reservation`.
 
 ```json
 {
   "Dhcp4": {
-    "interfaces-config": {
-      "interfaces": ["eth0"]
-    },
     "control-sockets": [
       {
         "socket-type": "http",
@@ -55,20 +51,14 @@ start the DHCPv4 server from a configuration file that has:
         }
       }
     ],
-    "hooks-libraries": [{ "library": "libdhcp_host_cmds.so" }],
-    "lease-database": {
-      "type": "memfile"
-    },
-    "subnet4": [
-      {
-        "id": 1,
-        "subnet": "192.0.2.0/24",
-        "pools": [{ "pool": "192.0.2.100 - 192.0.2.200" }]
-      }
-    ]
+    "hooks-libraries": [{ "library": "libdhcp_host_cmds.so" }]
   }
 }
 ```
+
+The provider can't manage subnets or listening interfaces yet. Add your `subnet4` entries, each with
+its `id`, and `interfaces-config` to this file: a reservation needs its subnet to exist, and Kea
+serves no clients without an interface.
 
 ~> **Create this file only when it is missing.** From the first change on, Kea owns it:
 `config-write` replaces it with the running configuration, which holds what Terraform manages. A
