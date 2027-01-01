@@ -242,3 +242,12 @@ func (c *Client) command(ctx context.Context, name string, args, out any) (err e
 
 	return nil
 }
+
+func (c *Client) hookCommand(ctx context.Context, library, name string, args, out any) error {
+	err := c.command(ctx, name, args, out)
+	if errors.Is(err, ErrUnsupportedCommand) {
+		return fmt.Errorf("%w (the server needs the %s hook library)", err, library)
+	}
+
+	return err
+}

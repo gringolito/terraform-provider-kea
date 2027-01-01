@@ -108,26 +108,10 @@ func (r *dhcp4ReservationResource) Schema(
 func (r *dhcp4ReservationResource) Configure(
 	_ context.Context, req resource.ConfigureRequest, resp *resource.ConfigureResponse,
 ) {
-	// Terraform validates resources before it configures the provider.
-	if req.ProviderData == nil {
-		return
-	}
+	daemon, diags := dhcp4Client(req.ProviderData)
+	resp.Diagnostics.Append(diags...)
 
-	data, ok := req.ProviderData.(*providerData)
-	if !ok {
-		resp.Diagnostics.AddError("Unexpected provider data", fmt.Sprintf("Got %T.", req.ProviderData))
-
-		return
-	}
-
-	if data.dhcp4 == nil {
-		resp.Diagnostics.AddError("DHCPv4 server not configured",
-			"Add a `dhcp4` block to the provider configuration, or set the KEA_DHCP4_ADDRESS environment variable.")
-
-		return
-	}
-
-	r.client = data.dhcp4
+	r.client = daemon
 }
 
 func (r *dhcp4ReservationResource) ModifyPlan(
@@ -267,15 +251,11 @@ func newDHCP4ReservationModel(r client.Reservation) *dhcp4ReservationModel {
 		SubnetID:  types.Int64Value(int64(r.SubnetID)),
 		HWAddress: hwtypes.NewMACAddressValue(r.HWAddress),
 		IPAddress: iptypes.NewIPv4AddressNull(),
-		Hostname:  types.StringNull(),
+		Hostname:  stringOrNull(r.Hostname),
 	}
 
 	if r.IPAddress != "" {
 		model.IPAddress = iptypes.NewIPv4AddressValue(r.IPAddress)
-	}
-
-	if r.Hostname != "" {
-		model.Hostname = types.StringValue(r.Hostname)
 	}
 
 	return model

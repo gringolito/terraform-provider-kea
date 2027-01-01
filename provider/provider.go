@@ -3,6 +3,7 @@ package provider
 
 import (
 	"context"
+	"fmt"
 	"os"
 
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
@@ -51,8 +52,8 @@ func (p *keaProvider) Schema(_ context.Context, _ provider.SchemaRequest, resp *
 		MarkdownDescription: "Manages the configuration of [ISC Kea](https://www.isc.org/kea/) servers.",
 		Blocks: map[string]schema.Block{
 			"dhcp4": schema.SingleNestedBlock{
-				MarkdownDescription: "Connection to the DHCPv4 server. Required by the `kea_dhcp4_*` resources, " +
-					"unless the `KEA_DHCP4_*` environment variables are set.",
+				MarkdownDescription: "Connection to the DHCPv4 server. Required by the `kea_dhcp4_*` resources " +
+					"and data sources, unless the `KEA_DHCP4_*` environment variables are set.",
 				Attributes: map[string]schema.Attribute{
 					"address": schema.StringAttribute{
 						MarkdownDescription: "Address of the HTTP control socket, such as `http://kea.example.com:8000`. " +
@@ -92,7 +93,40 @@ func (p *keaProvider) Configure(ctx context.Context, req provider.ConfigureReque
 		return
 	}
 
-	resp.ResourceData = &providerData{dhcp4: dhcp4}
+	data := &providerData{dhcp4: dhcp4}
+	resp.ResourceData = data
+	resp.DataSourceData = data
+}
+
+func dhcp4Client(configured any) (*client.Client, diag.Diagnostics) {
+	var diags diag.Diagnostics
+
+	// Terraform validates a configuration before it configures the provider.
+	if configured == nil {
+		return nil, diags
+	}
+
+	data, ok := configured.(*providerData)
+	if !ok {
+		diags.AddError("Unexpected provider data", fmt.Sprintf("Got %T.", configured))
+
+		return nil, diags
+	}
+
+	if data.dhcp4 == nil {
+		diags.AddError("DHCPv4 server not configured",
+			"Add a `dhcp4` block to the provider configuration, or set the KEA_DHCP4_ADDRESS environment variable.")
+	}
+
+	return data.dhcp4, diags
+}
+
+func stringOrNull(value string) types.String {
+	if value == "" {
+		return types.StringNull()
+	}
+
+	return types.StringValue(value)
 }
 
 // configureDaemon returns nil without diagnostics when the daemon isn't configured at all.
@@ -170,5 +204,7 @@ func (p *keaProvider) Resources(_ context.Context) []func() resource.Resource {
 }
 
 func (p *keaProvider) DataSources(_ context.Context) []func() datasource.DataSource {
-	return nil
+	return []func() datasource.DataSource{
+		newDHCP4LeasesDataSource,
+	}
 }

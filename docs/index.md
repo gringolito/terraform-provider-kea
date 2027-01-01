@@ -35,7 +35,9 @@ start the DHCPv4 server from a configuration file that has:
 
 - a `control-sockets` entry of type `http`, which is what the provider connects to;
 - the `libdhcp_host_cmds.so` hook library in `hooks-libraries`, needed by
-  `kea_dhcp4_reservation`.
+  `kea_dhcp4_reservation`;
+- the `libdhcp_lease_cmds.so` hook library in `hooks-libraries`, needed only by the
+  `kea_dhcp4_leases` data source.
 
 ```json
 {
@@ -51,7 +53,10 @@ start the DHCPv4 server from a configuration file that has:
         }
       }
     ],
-    "hooks-libraries": [{ "library": "libdhcp_host_cmds.so" }]
+    "hooks-libraries": [
+      { "library": "libdhcp_host_cmds.so" },
+      { "library": "libdhcp_lease_cmds.so" }
+    ]
   }
 }
 ```
@@ -80,7 +85,7 @@ socket to be reached only from trusted hosts, with a firewall rule.
 
 ### Optional
 
-- `dhcp4` (Block, Optional) Connection to the DHCPv4 server. Required by the `kea_dhcp4_*` resources, unless the `KEA_DHCP4_*` environment variables are set. (see [below for nested schema](#nestedblock--dhcp4))
+- `dhcp4` (Block, Optional) Connection to the DHCPv4 server. Required by the `kea_dhcp4_*` resources and data sources, unless the `KEA_DHCP4_*` environment variables are set. (see [below for nested schema](#nestedblock--dhcp4))
 
 <a id="nestedblock--dhcp4"></a>
 ### Nested Schema for `dhcp4`

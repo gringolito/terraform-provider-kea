@@ -28,6 +28,7 @@ const (
 	keaAddress        = "http://127.0.0.1:8000"
 	keaAuthAddress    = "http://127.0.0.1:8001"
 	keaNoHooksAddress = "http://127.0.0.1:8002"
+	keaLeasesAddress  = "http://127.0.0.1:8010"
 
 	keaConfigFile = "/etc/kea/test-dhcp4.conf"
 
@@ -54,6 +55,12 @@ type answer struct {
 func send(t *testing.T, command string, arguments any) answer {
 	t.Helper()
 
+	return sendTo(t, keaAddress, command, arguments)
+}
+
+func sendTo(t *testing.T, address, command string, arguments any) answer {
+	t.Helper()
+
 	body, err := json.Marshal(map[string]any{"command": command, "arguments": arguments})
 	require.NoError(t, err)
 
@@ -61,7 +68,7 @@ func send(t *testing.T, command string, arguments any) answer {
 		body = []byte(`{"command": "` + command + `"}`)
 	}
 
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, keaAddress, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, address, bytes.NewReader(body))
 	require.NoError(t, err)
 	req.Header.Set("Content-Type", "application/json")
 

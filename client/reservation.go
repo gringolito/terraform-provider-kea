@@ -167,10 +167,5 @@ func (c *Client) addReservation(ctx context.Context, reservation any) error {
 }
 
 func (c *Client) hostCommand(ctx context.Context, name string, args, out any) error {
-	err := c.command(ctx, name, args, out)
-	if errors.Is(err, ErrUnsupportedCommand) {
-		return fmt.Errorf("%w (the server needs the libdhcp_host_cmds.so hook library)", err)
-	}
-
-	return err
+	return c.hookCommand(ctx, "libdhcp_host_cmds.so", name, args, out)
 }
