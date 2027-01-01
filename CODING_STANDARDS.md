@@ -12,9 +12,7 @@ changes made outside Terraform. Write-only arguments are the exception, because 
 store them.
 
 An object that is gone is not an error. `Read` calls `resp.State.RemoveResource`, so the next plan
-creates it again, and `Delete` succeeds when there is nothing left to delete. A change Kea may not
-have saved is the exception, described in
-[ADR 0001](docs/adr/0001-write-unsaved-changes-again.md).
+creates it again, and `Delete` succeeds when there is nothing left to delete.
 
 ### Equal values don't show up as changes
 
