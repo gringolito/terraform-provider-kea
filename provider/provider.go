@@ -4,7 +4,6 @@ package provider
 import (
 	"context"
 	"fmt"
-	"os"
 
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
@@ -23,12 +22,6 @@ type keaProvider struct {
 
 type providerModel struct {
 	DHCP4 *daemonModel `tfsdk:"dhcp4"`
-}
-
-type daemonModel struct {
-	Address  types.String `tfsdk:"address"`
-	Username types.String `tfsdk:"username"`
-	Password types.String `tfsdk:"password"`
 }
 
 // providerData is what resources receive. A daemon that isn't configured has a nil client.
@@ -51,28 +44,8 @@ func (p *keaProvider) Schema(_ context.Context, _ provider.SchemaRequest, resp *
 	resp.Schema = schema.Schema{
 		MarkdownDescription: "Manages the configuration of [ISC Kea](https://www.isc.org/kea/) servers.",
 		Blocks: map[string]schema.Block{
-			"dhcp4": schema.SingleNestedBlock{
-				MarkdownDescription: "Connection to the DHCPv4 server. Required by the `kea_dhcp4_*` resources " +
-					"and data sources, unless the `KEA_DHCP4_*` environment variables are set.",
-				Attributes: map[string]schema.Attribute{
-					"address": schema.StringAttribute{
-						MarkdownDescription: "Address of the HTTP control socket, such as `http://kea.example.com:8000`. " +
-							"Defaults to the `KEA_DHCP4_ADDRESS` environment variable.",
-						Optional: true,
-					},
-					"username": schema.StringAttribute{
-						MarkdownDescription: "User name for basic authentication. Set it together with `password`. " +
-							"Defaults to the `KEA_DHCP4_USERNAME` environment variable.",
-						Optional: true,
-					},
-					"password": schema.StringAttribute{
-						MarkdownDescription: "Password for basic authentication. " +
-							"Defaults to the `KEA_DHCP4_PASSWORD` environment variable.",
-						Optional:  true,
-						Sensitive: true,
-					},
-				},
-			},
+			"dhcp4": daemonBlock("Connection to the DHCPv4 server. Required by the `kea_dhcp4_*` resources "+
+				"and data sources, unless the `KEA_DHCP4_*` environment variables are set.", "KEA_DHCP4"),
 		},
 	}
 }
@@ -127,74 +100,6 @@ func stringOrNull(value string) types.String {
 	}
 
 	return types.StringValue(value)
-}
-
-// configureDaemon returns nil without diagnostics when the daemon isn't configured at all.
-func configureDaemon(model *daemonModel, block path.Path, envPrefix string) (*client.Client, diag.Diagnostics) {
-	var diags diag.Diagnostics
-
-	configured := model != nil
-	if !configured {
-		model = &daemonModel{}
-	}
-
-	for _, setting := range []struct {
-		name  string
-		value types.String
-	}{{"address", model.Address}, {"username", model.Username}, {"password", model.Password}} {
-		if setting.value.IsUnknown() {
-			diags.AddAttributeError(block.AtName(setting.name), "Unknown connection setting",
-				"The provider can't connect with a value that is only known after apply. "+
-					"Use a value that is known when planning.")
-		}
-	}
-
-	if diags.HasError() {
-		return nil, diags
-	}
-
-	address := valueOrEnv(model.Address, envPrefix+"_ADDRESS")
-	username := valueOrEnv(model.Username, envPrefix+"_USERNAME")
-	password := valueOrEnv(model.Password, envPrefix+"_PASSWORD")
-
-	if address == "" {
-		if configured {
-			diags.AddAttributeError(block.AtName("address"), "Missing server address",
-				"Set `address` or the "+envPrefix+"_ADDRESS environment variable.")
-		}
-
-		return nil, diags
-	}
-
-	if (username == "") != (password == "") {
-		diags.AddAttributeError(block, "Incomplete basic authentication",
-			"Set both `username` and `password`, or neither.")
-
-		return nil, diags
-	}
-
-	var opts []client.Option
-	if username != "" {
-		opts = append(opts, client.WithBasicAuth(username, password))
-	}
-
-	daemon, err := client.New(address, opts...)
-	if err != nil {
-		diags.AddAttributeError(block.AtName("address"), "Invalid server address", err.Error())
-
-		return nil, diags
-	}
-
-	return daemon, diags
-}
-
-// valueOrEnv reads the environment only for a setting left out, so that "" opts out of it.
-func valueOrEnv(value types.String, env string) string {
-	if value.IsNull() {
-		return os.Getenv(env)
-	}
-
-	return value.ValueString()
 }
 
 func (p *keaProvider) Resources(_ context.Context) []func() resource.Resource {

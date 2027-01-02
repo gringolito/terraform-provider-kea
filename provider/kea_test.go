@@ -25,10 +25,15 @@ import (
 
 // The servers of docker-compose.yml.
 const (
-	keaAddress        = "http://127.0.0.1:8000"
-	keaAuthAddress    = "http://127.0.0.1:8001"
-	keaNoHooksAddress = "http://127.0.0.1:8002"
-	keaLeasesAddress  = "http://127.0.0.1:8010"
+	keaAddress            = "http://127.0.0.1:8000"
+	keaAuthAddress        = "http://127.0.0.1:8001"
+	keaNoHooksAddress     = "http://127.0.0.1:8002"
+	keaTLSAuthAddress     = "https://127.0.0.1:8003"
+	keaTLSCertAddress     = "https://127.0.0.1:8004"
+	keaTLSCertAuthAddress = "https://127.0.0.1:8005"
+	// keaSocketRelay carries bytes to and from the UNIX socket of Kea.
+	keaSocketRelay   = "127.0.0.1:8006"
+	keaLeasesAddress = "http://127.0.0.1:8010"
 
 	keaConfigFile = "/etc/kea/test-dhcp4.conf"
 

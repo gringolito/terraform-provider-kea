@@ -26,8 +26,14 @@ services:
     ports:
       - 127.0.0.1:8000:8000
       - 127.0.0.1:8001:8001
+      - 127.0.0.1:8003:8003
+      - 127.0.0.1:8004:8004
+      - 127.0.0.1:8005:8005
+      - 127.0.0.1:8006:8006
     volumes:
       - ./testing/kea-dhcp4.conf:/bootstrap.conf:ro
+      - ./testing/certs:/etc/kea/certs:ro
+      - kea-run:/var/run/kea
 
   kea-no-hooks:
     <<: *kea
@@ -44,3 +50,15 @@ services:
       - 127.0.0.1:8010:8000
     volumes:
       - ./testing/kea-dhcp4-leases.conf:/bootstrap.conf:ro
+
+  # A host can't connect to a UNIX socket of a container on every platform, so
+  # the tests reach the socket of kea over TCP.
+  kea-socket:
+    image: alpine/socat:1.8.0.3
+    network_mode: service:kea
+    command: TCP-LISTEN:8006,fork,reuseaddr UNIX-CONNECT:/var/run/kea/kea4-ctrl-socket
+    volumes:
+      - kea-run:/var/run/kea
+
+volumes:
+  kea-run:
