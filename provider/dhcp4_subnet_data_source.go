@@ -34,19 +34,21 @@ func (d *dhcp4SubnetDataSource) Metadata(
 	resp.TypeName = req.ProviderTypeName + "_dhcp4_subnet"
 }
 
+func computedInt64(description string) schema.Int64Attribute {
+	return schema.Int64Attribute{MarkdownDescription: description, Computed: true}
+}
+
+func computedBool(description string) schema.BoolAttribute {
+	return schema.BoolAttribute{MarkdownDescription: description, Computed: true}
+}
+
+func computedString(description string) schema.StringAttribute {
+	return schema.StringAttribute{MarkdownDescription: description, Computed: true}
+}
+
 func (d *dhcp4SubnetDataSource) Schema(
 	_ context.Context, _ datasource.SchemaRequest, resp *datasource.SchemaResponse,
 ) {
-	number := func(description string) schema.Int64Attribute {
-		return schema.Int64Attribute{MarkdownDescription: description, Computed: true}
-	}
-	flag := func(description string) schema.BoolAttribute {
-		return schema.BoolAttribute{MarkdownDescription: description, Computed: true}
-	}
-	text := func(description string) schema.StringAttribute {
-		return schema.StringAttribute{MarkdownDescription: description, Computed: true}
-	}
-
 	resp.Schema = schema.Schema{
 		MarkdownDescription: "A subnet of the DHCPv4 server, looked up by `subnet_id` or by `subnet`, " +
 			"whether or not Terraform manages it. Set exactly one of the two.\n\n" +
@@ -68,12 +70,13 @@ func (d *dhcp4SubnetDataSource) Schema(
 				Optional:   true,
 				Computed:   true,
 			},
-			"interface": text("Network interface of the server on which clients of this subnet are " +
-				"directly connected. Null when the subnet is tied to none."),
-			"allocator": text("How the server picks a free address from the pools: `iterative`, `random`, " +
-				"`flq` or `shared-flq`. It can be an inherited value."),
+			"interface": computedString("Network interface of the server on which clients of this subnet are " +
+				"directly connected. Null when the subnet sets none itself, even if its shared network does."),
+			"allocator": computedString("How the server picks a free address from the pools: `iterative`, " +
+				"`random`, `flq` or `shared-flq`. It can be an inherited value."),
 			"options": dhcpOptionsDataSourceAttribute("DHCP options set on the subnet itself, without those " +
-				"it inherits."),
+				"it inherits. Options that differ only in settings Terraform doesn't manage, such as client " +
+				"classes, appear once."),
 			"pools": schema.SetNestedAttribute{
 				MarkdownDescription: "Address ranges the server leases addresses from.",
 				Computed:            true,
@@ -88,31 +91,31 @@ func (d *dhcp4SubnetDataSource) Schema(
 					},
 				},
 			},
-			"valid_lifetime": number("Lease lifetime in seconds. It can be an inherited value."),
-			"min_valid_lifetime": number("Shortest lease lifetime in seconds that a client can ask for. It " +
+			"valid_lifetime": computedInt64("Lease lifetime in seconds. It can be an inherited value."),
+			"min_valid_lifetime": computedInt64("Shortest lease lifetime in seconds that a client can ask for. It " +
 				"can be an inherited value."),
-			"max_valid_lifetime": number("Longest lease lifetime in seconds that a client can ask for. It " +
+			"max_valid_lifetime": computedInt64("Longest lease lifetime in seconds that a client can ask for. It " +
 				"can be an inherited value."),
-			"ddns_send_updates": flag("Whether the server asks for DNS updates for leases of this subnet."),
-			"ddns_override_no_update": flag("Whether the server updates DNS for a client that asks for no " +
+			"ddns_send_updates": computedBool("Whether the server asks for DNS updates for leases of this subnet."),
+			"ddns_override_no_update": computedBool("Whether the server updates DNS for a client that asks for no " +
 				"updates."),
-			"ddns_override_client_update": flag("Whether the server updates the forward record for a client " +
+			"ddns_override_client_update": computedBool("Whether the server updates the forward record for a client " +
 				"that asks to do it itself."),
-			"ddns_replace_client_name": text("When the server replaces the host name a client sends with a " +
+			"ddns_replace_client_name": computedString("When the server replaces the host name a client sends with a " +
 				"generated one: `never`, `always`, `when-present` or `when-not-present`."),
-			"ddns_generated_prefix":  text("Prefix of the host names the server generates."),
-			"ddns_qualifying_suffix": text("Domain suffix added to a host name that isn't fully qualified."),
-			"ddns_update_on_renew":   flag("Whether the server updates DNS again each time a lease is renewed."),
-			"ddns_conflict_resolution_mode": text("How an update treats a name that already has records: " +
+			"ddns_generated_prefix":  computedString("Prefix of the host names the server generates."),
+			"ddns_qualifying_suffix": computedString("Domain suffix added to a host name that isn't fully qualified."),
+			"ddns_update_on_renew":   computedBool("Whether the server updates DNS again each time a lease is renewed."),
+			"ddns_conflict_resolution_mode": computedString("How an update treats a name that already has records: " +
 				"`check-with-dhcid`, `no-check-with-dhcid`, `check-exists-with-dhcid` or " +
 				"`no-check-without-dhcid`."),
 			"ddns_ttl_percent": schema.Float64Attribute{
 				MarkdownDescription: "TTL of the DNS records as a fraction of the lease lifetime.",
 				Computed:            true,
 			},
-			"ddns_ttl":     number("TTL of the DNS records in seconds."),
-			"ddns_ttl_min": number("Shortest TTL of the DNS records in seconds."),
-			"ddns_ttl_max": number("Longest TTL of the DNS records in seconds."),
+			"ddns_ttl":     computedInt64("TTL of the DNS records in seconds."),
+			"ddns_ttl_min": computedInt64("Shortest TTL of the DNS records in seconds."),
+			"ddns_ttl_max": computedInt64("Longest TTL of the DNS records in seconds."),
 		},
 	}
 }
@@ -170,10 +173,10 @@ func (d *dhcp4SubnetDataSource) Read(
 		return
 	}
 
-	model, diags := newDHCP4SubnetAttributes(ctx, found)
+	options, diags := newServerDHCPOptionsSet(ctx, found.Options)
 	resp.Diagnostics.Append(diags...)
 
-	model.Options, diags = newServerDHCPOptionsSet(ctx, found.Options)
+	model, diags := newDHCP4SubnetAttributes(ctx, found, options)
 	resp.Diagnostics.Append(diags...)
 
 	if resp.Diagnostics.HasError() {

@@ -53,10 +53,10 @@ resource "kea_dhcp4_reservation" "printer" {
 - `ddns_ttl_min` (Number) Shortest TTL of the DNS records in seconds.
 - `ddns_ttl_percent` (Number) TTL of the DNS records as a fraction of the lease lifetime.
 - `ddns_update_on_renew` (Boolean) Whether the server updates DNS again each time a lease is renewed.
-- `interface` (String) Network interface of the server on which clients of this subnet are directly connected. Null when the subnet is tied to none.
+- `interface` (String) Network interface of the server on which clients of this subnet are directly connected. Null when the subnet sets none itself, even if its shared network does.
 - `max_valid_lifetime` (Number) Longest lease lifetime in seconds that a client can ask for. It can be an inherited value.
 - `min_valid_lifetime` (Number) Shortest lease lifetime in seconds that a client can ask for. It can be an inherited value.
-- `options` (Attributes Set) DHCP options set on the subnet itself, without those it inherits. (see [below for nested schema](#nestedatt--options))
+- `options` (Attributes Set) DHCP options set on the subnet itself, without those it inherits. Options that differ only in settings Terraform doesn't manage, such as client classes, appear once. (see [below for nested schema](#nestedatt--options))
 - `pools` (Attributes Set) Address ranges the server leases addresses from. (see [below for nested schema](#nestedatt--pools))
 - `valid_lifetime` (Number) Lease lifetime in seconds. It can be an inherited value.
 

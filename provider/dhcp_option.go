@@ -106,28 +106,18 @@ func dhcpOptionsAttribute(description string) schema.SetNestedAttribute {
 }
 
 func dhcpOptionsDataSourceAttribute(description string) datasourceschema.SetNestedAttribute {
-	text := func(description string) datasourceschema.StringAttribute {
-		return datasourceschema.StringAttribute{MarkdownDescription: description, Computed: true}
-	}
-	flag := func(description string) datasourceschema.BoolAttribute {
-		return datasourceschema.BoolAttribute{MarkdownDescription: description, Computed: true}
-	}
-
 	return datasourceschema.SetNestedAttribute{
 		MarkdownDescription: description,
 		Computed:            true,
 		NestedObject: datasourceschema.NestedAttributeObject{
 			Attributes: map[string]datasourceschema.Attribute{
-				"name": text("Name of the option, such as `routers`. Null when the server has none for it."),
-				"code": datasourceschema.Int64Attribute{
-					MarkdownDescription: "Code of the option.",
-					Computed:            true,
-				},
-				"space":       text("Option space, where `dhcp4` is that of the standard options."),
-				"data":        text("Value of the option. Null when it has none."),
-				"csv_format":  flag("Whether `data` is written as the option's type rather than in hexadecimal."),
-				"always_send": flag("Whether the option is sent to clients that don't ask for it."),
-				"never_send":  flag("Whether the option is withheld from clients."),
+				"name":        computedString("Name of the option, such as `routers`. Null when the server has none for it."),
+				"code":        computedInt64("Code of the option."),
+				"space":       computedString("Option space, where `dhcp4` is that of the standard options."),
+				"data":        computedString("Value of the option. Null when it has none."),
+				"csv_format":  computedBool("Whether `data` is written as the option's type rather than in hexadecimal."),
+				"always_send": computedBool("Whether the option is sent to clients that don't ask for it."),
+				"never_send":  computedBool("Whether the option is withheld from clients."),
 			},
 		},
 	}
@@ -300,7 +290,6 @@ func newServerDHCPOptionsSet(ctx context.Context, found []client.DHCPOption) (ty
 			NeverSend:  types.BoolValue(option.NeverSend),
 		}
 
-		// A set can't hold two equal elements.
 		if !seen[model] {
 			options = append(options, model)
 			seen[model] = true

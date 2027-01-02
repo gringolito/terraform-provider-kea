@@ -195,9 +195,9 @@ func newDHCP4SubnetOverrides(s client.FoundSubnet) dhcp4SubnetOverrides {
 	}
 }
 
-// leaveInherited takes from the previous state which lifetimes are managed, because
+// clearInherited takes from the previous state which lifetimes are managed, because
 // the server reports an inherited one the same way as one set on the subnet.
-func (m *dhcp4SubnetOverrides) leaveInherited(previous dhcp4SubnetOverrides, inherited client.InheritedLifetimes) {
+func (m *dhcp4SubnetOverrides) clearInherited(previous dhcp4SubnetOverrides, inherited client.InheritedLifetimes) {
 	if previous.ValidLifetime.IsNull() && inherited.ValidLifetime {
 		m.ValidLifetime = types.Int64Null()
 	}

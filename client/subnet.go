@@ -166,7 +166,6 @@ type configuredSubnet struct {
 	shared    bool
 }
 
-// subnetMatch picks the subnet being looked for among those of the configuration.
 type subnetMatch func(settings) bool
 
 func hasID(id uint32) subnetMatch {

@@ -2,6 +2,7 @@ package provider_test
 
 import (
 	"encoding/json"
+	"regexp"
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
@@ -29,7 +30,8 @@ output "subnet" {
 `
 }
 
-// addOutsideSubnet creates a subnet Terraform doesn't manage, and removes it after the test.
+// addOutsideSubnet creates a subnet Terraform doesn't manage, and removes it after the
+// test. It isn't saved, so that a read that saves the configuration shows.
 func addOutsideSubnet(t *testing.T, id int, subnet string) {
 	t.Helper()
 
@@ -38,11 +40,8 @@ func addOutsideSubnet(t *testing.T, id int, subnet string) {
 		mustSend(t, "subnet4-del", map[string]any{"id": id})
 		mustSend(t, "config-write", nil)
 	})
-	mustSend(t, "config-write", nil)
 }
 
-// subnetValues expects every attribute of the data source to have its value in
-// expected, and to be null when it has none.
 func subnetValues(expected map[string]knownvalue.Check) []statecheck.StateCheck {
 	attributes := []string{
 		"subnet_id", "subnet", "interface", "pools", "allocator", "options",
@@ -90,7 +89,6 @@ func poolValue(pool string) knownvalue.Check {
 	return knownvalue.ObjectExact(map[string]knownvalue.Check{"pool": knownvalue.StringExact(pool)})
 }
 
-// checkUnchanged compares the running and saved configurations with those before the reads.
 func checkUnchanged(t *testing.T, running, saved *map[string]any) resource.TestCheckFunc {
 	return func(*terraform.State) error {
 		t.Helper()
@@ -162,11 +160,7 @@ func TestAccDHCP4SubnetData(t *testing.T) {
 			},
 			{Config: subnetDataConfig("subnet_id = 150"), PlanOnly: true},
 			{Config: subnetDataConfig(`subnet = "10.150.0.0/24"`), ConfigStateChecks: expected},
-			{
-				Config:   subnetDataConfig(`subnet = "10.150.0.0/24"`),
-				PlanOnly: true,
-				Check:    checkUnchanged(t, &running, &saved),
-			},
+			{Config: subnetDataConfig(`subnet = "10.150.0.0/24"`), PlanOnly: true},
 			{
 				Config: subnetDataConfig("subnet_id = 150"),
 				Check:  checkUnchanged(t, &running, &saved),
@@ -202,7 +196,7 @@ func TestAccDHCP4SubnetDataInheritedValues(t *testing.T) {
 			{
 				PreConfig: func() {
 					t.Cleanup(func() { setSharedNetworks(t) })
-					setSharedNetworks(t, json.RawMessage(`{"name": "data", "allocator": "random",
+					setSharedNetworks(t, json.RawMessage(`{"name": "data", "allocator": "random", "interface": "eth0",
 						"valid-lifetime": 900, "ddns-send-updates": false,
 						"option-data": [{"name": "routers", "data": "10.152.0.1"}],
 						"subnet4": [{"id": 152, "subnet": "10.152.0.0/24"}]}`))
@@ -212,6 +206,48 @@ func TestAccDHCP4SubnetDataInheritedValues(t *testing.T) {
 			},
 		},
 	})
+}
+
+func TestAccDHCP4SubnetDataWithoutTheHookLibrary(t *testing.T) {
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: protoV6ProviderFactories,
+		Steps: []resource.TestStep{
+			{
+				Config: providerBlock(`dhcp4 { address = "`+keaNoHooksAddress+`" }`) + `
+data "kea_dhcp4_subnet" "test" {
+  subnet = "10.10.1.0/24"
+}`,
+				ConfigStateChecks: []statecheck.StateCheck{
+					statecheck.ExpectKnownValue(subnetDataName, tfjsonpath.New("subnet_id"), knownvalue.Int64Exact(1)),
+				},
+			},
+		},
+	})
+}
+
+// A subnet that isn't found points at the argument it was looked up by.
+func TestAccDHCP4SubnetDataNotFound(t *testing.T) {
+	cases := map[string]struct{ lookup, object string }{
+		"by ID":     {`subnet_id = 999`, "Subnet 999"},
+		"by prefix": {`subnet = "10.99.0.0/24"`, "Subnet 10.99.0.0/24"},
+		// Kea takes two subnets that differ only in the host bits as different ones.
+		"by a host address of an existing prefix": {`subnet = "10.10.1.1/24"`, "Subnet 10.10.1.1/24"},
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			resource.Test(t, resource.TestCase{
+				ProtoV6ProviderFactories: protoV6ProviderFactories,
+				Steps: []resource.TestStep{
+					{
+						Config: subnetDataConfig(tc.lookup),
+						ExpectError: regexp.MustCompile(`(?s)` + regexp.QuoteMeta(tc.object) + ` not read.*` +
+							regexp.QuoteMeta(tc.lookup)),
+					},
+				},
+			})
+		})
+	}
 }
 
 func TestAccDHCP4SubnetDataErrors(t *testing.T) {
@@ -225,18 +261,10 @@ func TestAccDHCP4SubnetDataErrors(t *testing.T) {
 			subnetDataConfig("subnet_id = 1\n" + `subnet = "10.10.1.0/24"`),
 			exactlyOne,
 		},
-		"no subnet with the ID": {
-			subnetDataConfig("subnet_id = 999"),
-			"Subnet 999 not read",
-		},
-		"no subnet with the prefix": {
-			subnetDataConfig(`subnet = "10.99.0.0/24"`),
-			"Subnet 10.99.0.0/24 not read",
-		},
-		// Kea takes two subnets that differ only in the host bits as different ones.
-		"host address of an existing prefix": {
-			subnetDataConfig(`subnet = "10.10.1.1/24"`),
-			"Subnet 10.10.1.1/24 not read",
+		"server that doesn't answer": {
+			providerBlock(`dhcp4 { address = "http://127.0.0.1:1" }`) +
+				`data "kea_dhcp4_subnet" "test" { subnet_id = 1 }`,
+			"Subnet 1 not read",
 		},
 		"subnet zero": {
 			subnetDataConfig("subnet_id = 0"),

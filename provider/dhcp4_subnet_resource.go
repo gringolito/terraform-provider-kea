@@ -47,7 +47,6 @@ type dhcp4SubnetModel struct {
 	dhcp4SubnetAttributes
 }
 
-// dhcp4SubnetAttributes are what the resource and the data source have in common.
 type dhcp4SubnetAttributes struct {
 	SubnetID  types.Int64          `tfsdk:"subnet_id"`
 	Subnet    cidrtypes.IPv4Prefix `tfsdk:"subnet"`
@@ -373,25 +372,25 @@ func (m dhcp4SubnetModel) subnet(ctx context.Context) (client.Subnet, diag.Diagn
 func newDHCP4SubnetModel(
 	ctx context.Context, s client.FoundSubnet, previous dhcp4SubnetModel,
 ) (*dhcp4SubnetModel, diag.Diagnostics) {
-	attributes, diags := newDHCP4SubnetAttributes(ctx, s)
+	options, diags := newDHCPOptionsSet(ctx, s.Options, previous.Options)
 
-	options, optionDiags := newDHCPOptionsSet(ctx, s.Options, previous.Options)
-	diags.Append(optionDiags...)
-
-	attributes.Options = options
+	attributes, attributeDiags := newDHCP4SubnetAttributes(ctx, s, options)
+	diags.Append(attributeDiags...)
 
 	if previous.Allocator.IsNull() && s.Allocator == s.InheritedAllocator {
 		attributes.Allocator = types.StringNull()
 	}
 
-	attributes.leaveInherited(previous.dhcp4SubnetOverrides, s.InheritedLifetimes)
+	attributes.clearInherited(previous.dhcp4SubnetOverrides, s.InheritedLifetimes)
 
 	return &dhcp4SubnetModel{ID: types.StringValue(subnetID(s.ID)), dhcp4SubnetAttributes: attributes}, diags
 }
 
-// newDHCP4SubnetAttributes has every value as the server reports it. Options are
-// left to the caller, because the resource and the data source write them differently.
-func newDHCP4SubnetAttributes(ctx context.Context, s client.FoundSubnet) (dhcp4SubnetAttributes, diag.Diagnostics) {
+// newDHCP4SubnetAttributes has every value as the server reports it. It takes the
+// options ready, because the resource and the data source write them differently.
+func newDHCP4SubnetAttributes(
+	ctx context.Context, s client.FoundSubnet, options types.Set,
+) (dhcp4SubnetAttributes, diag.Diagnostics) {
 	pools := make([]poolModel, len(s.Pools))
 	for i, pool := range s.Pools {
 		pools[i] = poolModel{Pool: poolRange{types.StringValue(pool)}}
@@ -403,6 +402,7 @@ func newDHCP4SubnetAttributes(ctx context.Context, s client.FoundSubnet) (dhcp4S
 		SubnetID:             types.Int64Value(int64(s.ID)),
 		Subnet:               cidrtypes.NewIPv4PrefixValue(s.Prefix),
 		Interface:            stringOrNull(s.Interface),
+		Options:              options,
 		Allocator:            types.StringValue(s.Allocator),
 		Pools:                set,
 		dhcp4SubnetOverrides: newDHCP4SubnetOverrides(s),
