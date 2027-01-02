@@ -38,8 +38,17 @@ type dhcp4SubnetResource struct {
 	client *client.Client
 }
 
+type poolModel struct {
+	Pool poolRange `tfsdk:"pool"`
+}
+
 type dhcp4SubnetModel struct {
-	ID        types.String         `tfsdk:"id"`
+	ID types.String `tfsdk:"id"`
+	dhcp4SubnetAttributes
+}
+
+// dhcp4SubnetAttributes are what the resource and the data source have in common.
+type dhcp4SubnetAttributes struct {
 	SubnetID  types.Int64          `tfsdk:"subnet_id"`
 	Subnet    cidrtypes.IPv4Prefix `tfsdk:"subnet"`
 	Interface types.String         `tfsdk:"interface"`
@@ -47,10 +56,6 @@ type dhcp4SubnetModel struct {
 	Allocator types.String         `tfsdk:"allocator"`
 	Pools     types.Set            `tfsdk:"pools"`
 	dhcp4SubnetOverrides
-}
-
-type poolModel struct {
-	Pool poolRange `tfsdk:"pool"`
 }
 
 func newDHCP4SubnetResource() resource.Resource {
@@ -333,7 +338,7 @@ func subnetID(id uint32) string {
 }
 
 // subnetID and subnet convert values that the schema has already validated.
-func (m dhcp4SubnetModel) subnetID() uint32 {
+func (m dhcp4SubnetAttributes) subnetID() uint32 {
 	return uint32(m.SubnetID.ValueInt64()) //nolint:gosec // bounded by the subnet_id validator
 }
 
@@ -368,6 +373,25 @@ func (m dhcp4SubnetModel) subnet(ctx context.Context) (client.Subnet, diag.Diagn
 func newDHCP4SubnetModel(
 	ctx context.Context, s client.FoundSubnet, previous dhcp4SubnetModel,
 ) (*dhcp4SubnetModel, diag.Diagnostics) {
+	attributes, diags := newDHCP4SubnetAttributes(ctx, s)
+
+	options, optionDiags := newDHCPOptionsSet(ctx, s.Options, previous.Options)
+	diags.Append(optionDiags...)
+
+	attributes.Options = options
+
+	if previous.Allocator.IsNull() && s.Allocator == s.InheritedAllocator {
+		attributes.Allocator = types.StringNull()
+	}
+
+	attributes.leaveInherited(previous.dhcp4SubnetOverrides, s.InheritedLifetimes)
+
+	return &dhcp4SubnetModel{ID: types.StringValue(subnetID(s.ID)), dhcp4SubnetAttributes: attributes}, diags
+}
+
+// newDHCP4SubnetAttributes has every value as the server reports it. Options are
+// left to the caller, because the resource and the data source write them differently.
+func newDHCP4SubnetAttributes(ctx context.Context, s client.FoundSubnet) (dhcp4SubnetAttributes, diag.Diagnostics) {
 	pools := make([]poolModel, len(s.Pools))
 	for i, pool := range s.Pools {
 		pools[i] = poolModel{Pool: poolRange{types.StringValue(pool)}}
@@ -375,30 +399,14 @@ func newDHCP4SubnetModel(
 
 	set, diags := types.SetValueFrom(ctx, poolObjectType, pools)
 
-	options, optionDiags := newDHCPOptionsSet(ctx, s.Options, previous.Options)
-	diags.Append(optionDiags...)
-
-	model := &dhcp4SubnetModel{
-		ID:        types.StringValue(subnetID(s.ID)),
-		SubnetID:  types.Int64Value(int64(s.ID)),
-		Subnet:    cidrtypes.NewIPv4PrefixValue(s.Prefix),
-		Interface: types.StringNull(),
-		Allocator: types.StringValue(s.Allocator),
-		Pools:     set,
-		Options:   options,
-	}
-
-	if s.Interface != "" {
-		model.Interface = types.StringValue(s.Interface)
-	}
-
-	if previous.Allocator.IsNull() && s.Allocator == s.InheritedAllocator {
-		model.Allocator = types.StringNull()
-	}
-
-	model.dhcp4SubnetOverrides = newDHCP4SubnetOverrides(s, previous.dhcp4SubnetOverrides)
-
-	return model, diags
+	return dhcp4SubnetAttributes{
+		SubnetID:             types.Int64Value(int64(s.ID)),
+		Subnet:               cidrtypes.NewIPv4PrefixValue(s.Prefix),
+		Interface:            stringOrNull(s.Interface),
+		Allocator:            types.StringValue(s.Allocator),
+		Pools:                set,
+		dhcp4SubnetOverrides: newDHCP4SubnetOverrides(s),
+	}, diags
 }
 
 // keepEquivalentPools keeps the state's notations when the configuration writes

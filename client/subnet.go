@@ -93,9 +93,20 @@ func ParsePoolRange(pool string) (PoolRange, error) {
 
 // FindSubnet returns ErrNotFound when there is no subnet with id.
 func (c *Client) FindSubnet(ctx context.Context, id uint32) (FoundSubnet, error) {
-	found, err := c.findSubnet(tflog.SetField(ctx, "subnet_id", id), id)
+	found, err := c.findSubnet(tflog.SetField(ctx, "subnet_id", id), hasID(id))
 	if err != nil {
 		return FoundSubnet{}, fmt.Errorf("client: find subnet %d: %w", id, err)
+	}
+
+	return found, nil
+}
+
+// FindSubnetByPrefix returns ErrNotFound when there is no subnet with prefix, host
+// bits included: the server tells subnets apart by the prefix as written.
+func (c *Client) FindSubnetByPrefix(ctx context.Context, prefix string) (FoundSubnet, error) {
+	found, err := c.findSubnet(tflog.SetField(ctx, "subnet", prefix), hasPrefix(prefix))
+	if err != nil {
+		return FoundSubnet{}, fmt.Errorf("client: find subnet %s: %w", prefix, err)
 	}
 
 	return found, nil
@@ -155,9 +166,24 @@ type configuredSubnet struct {
 	shared    bool
 }
 
+// subnetMatch picks the subnet being looked for among those of the configuration.
+type subnetMatch func(settings) bool
+
+func hasID(id uint32) subnetMatch {
+	return func(subnet settings) bool { return string(subnet["id"]) == fmt.Sprint(id) }
+}
+
+func hasPrefix(prefix string) subnetMatch {
+	return func(subnet settings) bool {
+		var found string
+
+		return decode(subnet, "subnet", &found) == nil && found == prefix
+	}
+}
+
 // yagni: reads the whole configuration for each subnet, because subnet4-get leaves
 // out what it inherits from; cache it if plans get slow.
-func (c *Client) configuredSubnet(ctx context.Context, id uint32) (configuredSubnet, error) {
+func (c *Client) configuredSubnet(ctx context.Context, match subnetMatch) (configuredSubnet, error) {
 	var config struct {
 		Dhcp4 settings `json:"Dhcp4"`
 	}
@@ -175,8 +201,6 @@ func (c *Client) configuredSubnet(ctx context.Context, id uint32) (configuredSub
 		decode(config.Dhcp4, "shared-networks", &networks)); err != nil {
 		return configuredSubnet{}, fmt.Errorf("client: config-get: %w", err)
 	}
-
-	match := func(subnet settings) bool { return string(subnet["id"]) == fmt.Sprint(id) }
 
 	if i := slices.IndexFunc(subnets, match); i >= 0 {
 		return configuredSubnet{settings: subnets[i], inherited: config.Dhcp4, global: config.Dhcp4}, nil
@@ -213,19 +237,20 @@ func decode(from settings, key string, out any) error {
 	return nil
 }
 
-func (c *Client) findSubnet(ctx context.Context, id uint32) (FoundSubnet, error) {
-	current, err := c.configuredSubnet(ctx, id)
+func (c *Client) findSubnet(ctx context.Context, match subnetMatch) (FoundSubnet, error) {
+	current, err := c.configuredSubnet(ctx, match)
 	if err != nil {
 		return FoundSubnet{}, err
 	}
 
-	found := FoundSubnet{ID: id}
+	var found FoundSubnet
 
 	var pools []struct {
 		Pool string `json:"pool"`
 	}
 
 	if err := errors.Join(
+		decode(current.settings, "id", &found.ID),
 		decode(current.settings, "subnet", &found.Prefix),
 		decode(current.settings, "interface", &found.Interface),
 		decode(current.settings, "allocator", &found.Allocator),
@@ -286,7 +311,7 @@ func (c *Client) addSubnet(ctx context.Context, s Subnet) error {
 // setSubnet sends the whole subnet, because subnet4-update replaces it. The
 // server keeps the reservations, and keeps the old subnet when it rejects the new one.
 func (c *Client) setSubnet(ctx context.Context, s Subnet) error {
-	current, err := c.configuredSubnet(ctx, s.ID)
+	current, err := c.configuredSubnet(ctx, hasID(s.ID))
 	if errors.Is(err, ErrNotFound) {
 		return c.addSubnet(ctx, s)
 	}

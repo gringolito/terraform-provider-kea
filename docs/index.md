@@ -90,8 +90,8 @@ start the DHCPv4 server from a configuration file that has:
   to;
 - the `libdhcp_host_cmds.so` hook library in `hooks-libraries`, needed by
   `kea_dhcp4_reservation`;
-- the `libdhcp_subnet_cmds.so` hook library in `hooks-libraries`, needed by
-  `kea_dhcp4_subnet`;
+- the `libdhcp_subnet_cmds.so` hook library in `hooks-libraries`, needed by the
+  `kea_dhcp4_subnet` resource;
 - the `libdhcp_lease_cmds.so` hook library in `hooks-libraries`, needed only by the
   `kea_dhcp4_leases` data source.
 

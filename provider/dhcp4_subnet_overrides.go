@@ -173,24 +173,13 @@ func (m dhcp4SubnetOverrides) ddns() client.DDNS {
 	}
 }
 
-// newDHCP4SubnetOverrides takes from the previous state which lifetimes are
-// managed, because the server reports an inherited one the same way as one set on
-// the subnet. It reports a DDNS setting only when the subnet sets it.
-func newDHCP4SubnetOverrides(s client.FoundSubnet, previous dhcp4SubnetOverrides) dhcp4SubnetOverrides {
-	lifetime := func(previous types.Int64, found *int64, inherited bool) types.Int64 {
-		if previous.IsNull() && inherited {
-			return types.Int64Null()
-		}
-
-		return types.Int64PointerValue(found)
-	}
-
+// newDHCP4SubnetOverrides has every value as the server reports it, which for a
+// DDNS setting is only when the subnet sets it.
+func newDHCP4SubnetOverrides(s client.FoundSubnet) dhcp4SubnetOverrides {
 	return dhcp4SubnetOverrides{
-		ValidLifetime: lifetime(previous.ValidLifetime, s.ValidLifetime, s.InheritedLifetimes.ValidLifetime),
-		MinValidLifetime: lifetime(previous.MinValidLifetime, s.MinValidLifetime,
-			s.InheritedLifetimes.MinValidLifetime),
-		MaxValidLifetime: lifetime(previous.MaxValidLifetime, s.MaxValidLifetime,
-			s.InheritedLifetimes.MaxValidLifetime),
+		ValidLifetime:              types.Int64PointerValue(s.ValidLifetime),
+		MinValidLifetime:           types.Int64PointerValue(s.MinValidLifetime),
+		MaxValidLifetime:           types.Int64PointerValue(s.MaxValidLifetime),
 		DDNSSendUpdates:            types.BoolPointerValue(s.SendUpdates),
 		DDNSOverrideNoUpdate:       types.BoolPointerValue(s.OverrideNoUpdate),
 		DDNSOverrideClientUpdate:   types.BoolPointerValue(s.OverrideClientUpdate),
@@ -203,6 +192,22 @@ func newDHCP4SubnetOverrides(s client.FoundSubnet, previous dhcp4SubnetOverrides
 		DDNSTTL:                    types.Int64PointerValue(s.TTL),
 		DDNSTTLMin:                 types.Int64PointerValue(s.TTLMin),
 		DDNSTTLMax:                 types.Int64PointerValue(s.TTLMax),
+	}
+}
+
+// leaveInherited takes from the previous state which lifetimes are managed, because
+// the server reports an inherited one the same way as one set on the subnet.
+func (m *dhcp4SubnetOverrides) leaveInherited(previous dhcp4SubnetOverrides, inherited client.InheritedLifetimes) {
+	if previous.ValidLifetime.IsNull() && inherited.ValidLifetime {
+		m.ValidLifetime = types.Int64Null()
+	}
+
+	if previous.MinValidLifetime.IsNull() && inherited.MinValidLifetime {
+		m.MinValidLifetime = types.Int64Null()
+	}
+
+	if previous.MaxValidLifetime.IsNull() && inherited.MaxValidLifetime {
+		m.MaxValidLifetime = types.Int64Null()
 	}
 }
 

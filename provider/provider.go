@@ -112,5 +112,6 @@ func (p *keaProvider) Resources(_ context.Context) []func() resource.Resource {
 func (p *keaProvider) DataSources(_ context.Context) []func() datasource.DataSource {
 	return []func() datasource.DataSource{
 		newDHCP4LeasesDataSource,
+		newDHCP4SubnetDataSource,
 	}
 }
