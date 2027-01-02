@@ -9,6 +9,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework-validators/int64validator"
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
 	"github.com/hashicorp/terraform-plugin-framework/attr"
+	datasourceschema "github.com/hashicorp/terraform-plugin-framework/datasource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
@@ -99,6 +100,24 @@ func dhcpOptionsAttribute(description string) schema.SetNestedAttribute {
 						"of wider scope defines it. Default: `false`.",
 					Optional: true,
 				},
+			},
+		},
+	}
+}
+
+func dhcpOptionsDataSourceAttribute(description string) datasourceschema.SetNestedAttribute {
+	return datasourceschema.SetNestedAttribute{
+		MarkdownDescription: description,
+		Computed:            true,
+		NestedObject: datasourceschema.NestedAttributeObject{
+			Attributes: map[string]datasourceschema.Attribute{
+				"name":        computedString("Name of the option, such as `routers`. Null when the server has none for it."),
+				"code":        computedInt64("Code of the option."),
+				"space":       computedString("Option space, where `dhcp4` is that of the standard options."),
+				"data":        computedString("Value of the option. Null when it has none."),
+				"csv_format":  computedBool("Whether `data` is written as the option's type rather than in hexadecimal."),
+				"always_send": computedBool("Whether the option is sent to clients that don't ask for it."),
+				"never_send":  computedBool("Whether the option is withheld from clients."),
 			},
 		},
 	}
@@ -252,6 +271,32 @@ func newDHCPOptionsSet(
 	diags.Append(setDiags...)
 
 	return set, diags
+}
+
+// newServerDHCPOptionsSet writes every setting of each option as the server
+// reports it. Options that differ only in other settings become one element.
+func newServerDHCPOptionsSet(ctx context.Context, found []client.DHCPOption) (types.Set, diag.Diagnostics) {
+	options := make([]dhcpOptionModel, 0, len(found))
+	seen := make(map[dhcpOptionModel]bool, len(found))
+
+	for _, option := range found {
+		model := dhcpOptionModel{
+			Name:       stringOrNull(option.Name),
+			Code:       types.Int64Value(int64(*option.Code)),
+			Space:      types.StringValue(option.Space),
+			Data:       stringOrNull(option.Data),
+			CSVFormat:  types.BoolPointerValue(option.CSVFormat),
+			AlwaysSend: types.BoolValue(option.AlwaysSend),
+			NeverSend:  types.BoolValue(option.NeverSend),
+		}
+
+		if !seen[model] {
+			options = append(options, model)
+			seen[model] = true
+		}
+	}
+
+	return types.SetValueFrom(ctx, dhcpOptionObjectType, options)
 }
 
 func newDHCPOptionIdentifier(found client.DHCPOption) dhcpOptionModel {
