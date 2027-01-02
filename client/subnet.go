@@ -20,6 +20,7 @@ type Subnet struct {
 	Prefix    string
 	Interface string
 	Allocator string
+	Options   []DHCPOption
 	// Pools are address ranges in the notations of ParsePoolRange.
 	Pools []string
 }
@@ -224,9 +225,15 @@ func (c *Client) findSubnet(ctx context.Context, id uint32) (FoundSubnet, error)
 		decode(current.settings, "interface", &found.Interface),
 		decode(current.settings, "allocator", &found.Allocator),
 		decode(current.settings, "pools", &pools),
+		decode(current.settings, "option-data", &found.Options),
 		decode(current.inherited, "allocator", &found.InheritedAllocator),
 	); err != nil {
 		return FoundSubnet{}, err
+	}
+
+	// Like Pools, nil when the subnet has none.
+	if len(found.Options) == 0 {
+		found.Options = nil
 	}
 
 	for _, pool := range pools {
@@ -245,6 +252,10 @@ func (c *Client) addSubnet(ctx context.Context, s Subnet) error {
 
 	if s.Allocator != "" {
 		subnet["allocator"] = s.Allocator
+	}
+
+	if len(s.Options) > 0 {
+		subnet["option-data"] = s.Options
 	}
 
 	if len(s.Pools) > 0 {
@@ -284,6 +295,11 @@ func updatedSubnet(current configuredSubnet, s Subnet) (map[string]any, error) {
 		return nil, err
 	}
 
+	options, err := mergeOptions(current.settings, s.Options)
+	if err != nil {
+		return nil, err
+	}
+
 	var pools []settings
 	if err := decode(current.settings, "pools", &pools); err != nil {
 		return nil, err
@@ -307,6 +323,11 @@ func updatedSubnet(current configuredSubnet, s Subnet) (map[string]any, error) {
 
 	subnet["subnet"] = s.Prefix
 	subnet["pools"] = updatedPools
+
+	// A subnet without the key has no options, so it is added only to set or remove some.
+	if _, ok := current.settings["option-data"]; ok || len(options) > 0 {
+		subnet["option-data"] = options
+	}
 
 	if s.Interface != "" {
 		subnet["interface"] = s.Interface

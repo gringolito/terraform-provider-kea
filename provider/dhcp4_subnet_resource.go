@@ -42,6 +42,7 @@ type dhcp4SubnetModel struct {
 	SubnetID  types.Int64          `tfsdk:"subnet_id"`
 	Subnet    cidrtypes.IPv4Prefix `tfsdk:"subnet"`
 	Interface types.String         `tfsdk:"interface"`
+	Options   types.Set            `tfsdk:"options"`
 	Allocator types.String         `tfsdk:"allocator"`
 	Pools     types.Set            `tfsdk:"pools"`
 }
@@ -100,6 +101,8 @@ func (r *dhcp4SubnetResource) Schema(_ context.Context, _ resource.SchemaRequest
 				Optional:   true,
 				Validators: []validator.String{stringvalidator.OneOf("iterative", "random", "flq", "shared-flq")},
 			},
+			"options": dhcpOptionsAttribute("DHCP options sent to the clients of the subnet. Without it, the " +
+				"subnet has none of its own."),
 			"pools": schema.SetNestedAttribute{
 				MarkdownDescription: "Address ranges the server leases addresses from. Without it, the " +
 					"subnet has none.",
@@ -135,7 +138,53 @@ func (r *dhcp4SubnetResource) Configure(
 func (r *dhcp4SubnetResource) ModifyPlan(
 	ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse,
 ) {
+	r.keepEquivalentOptions(ctx, req, resp)
 	planUnsaved(ctx, req, resp)
+}
+
+// keepEquivalentOptions keeps the state's options when the configuration writes
+// what the server had at the last refresh in another way. Only the server knows
+// the name behind a code and whether it reads the data as hexadecimal.
+//
+// A value unknown while planning is compared only when applying, which then fails
+// with an inconsistent plan if it is the same option written another way.
+func (r *dhcp4SubnetResource) keepEquivalentOptions(
+	ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse,
+) {
+	if req.State.Raw.IsNull() || req.Plan.Raw.IsNull() {
+		return
+	}
+
+	var plan, state dhcp4SubnetModel
+
+	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
+	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
+
+	if resp.Diagnostics.HasError() || plan.Options.Equal(state.Options) || !plan.SubnetID.Equal(state.SubnetID) {
+		return
+	}
+
+	if value, err := plan.Options.ToTerraformValue(ctx); err != nil || !value.IsFullyKnown() {
+		return
+	}
+
+	planned, diags := dhcpOptions(ctx, plan.Options)
+	resp.Diagnostics.Append(diags...)
+
+	found, diags := readOptions(ctx, req.Private)
+	resp.Diagnostics.Append(diags...)
+
+	if len(planned) != len(found) || len(planned) != len(state.Options.Elements()) {
+		return
+	}
+
+	for i, j := range client.PairDHCPOptions(planned, found) {
+		if j < 0 || !planned[i].Matches(found[j]) {
+			return
+		}
+	}
+
+	resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, path.Root("options"), state.Options)...)
 }
 
 func (r *dhcp4SubnetResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
@@ -192,13 +241,14 @@ func (r *dhcp4SubnetResource) Read(ctx context.Context, req resource.ReadRequest
 		return
 	}
 
-	model, diags := newDHCP4SubnetModel(ctx, found, state.Allocator)
+	model, diags := newDHCP4SubnetModel(ctx, found, state)
 	resp.Diagnostics.Append(diags...)
 
 	if resp.Diagnostics.HasError() {
 		return
 	}
 
+	resp.Diagnostics.Append(recordOptions(ctx, resp.Private, found.Options)...)
 	resp.Diagnostics.Append(resp.State.Set(ctx, model)...)
 }
 
@@ -223,7 +273,12 @@ func (r *dhcp4SubnetResource) Update(ctx context.Context, req resource.UpdateReq
 	err := r.client.SetSubnet(ctx, subnet)
 
 	if refused, ok := errors.AsType[*client.RefusedError](err); ok {
-		resp.Diagnostics.AddAttributeError(path.Root(refused.Setting), object+" not updated", err.Error())
+		attribute := refused.Setting
+		if attribute == "option-data" {
+			attribute = "options"
+		}
+
+		resp.Diagnostics.AddAttributeError(path.Root(attribute), object+" not updated", err.Error())
 
 		return
 	}
@@ -235,6 +290,8 @@ func (r *dhcp4SubnetResource) Update(ctx context.Context, req resource.UpdateReq
 		return
 	}
 
+	// The server's options are not the recorded ones anymore.
+	resp.Diagnostics.Append(resp.Private.SetKey(ctx, optionsKey, nil)...)
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
 }
 
@@ -291,13 +348,19 @@ func (m dhcp4SubnetModel) subnet(ctx context.Context) (client.Subnet, diag.Diagn
 		subnet.Pools = append(subnet.Pools, pool.Pool.ValueString())
 	}
 
+	options, optionDiags := dhcpOptions(ctx, m.Options)
+	diags.Append(optionDiags...)
+
+	subnet.Options = options
+
 	return subnet, diags
 }
 
-// newDHCP4SubnetModel takes the allocator of the previous state, because the
-// server reports an inherited one the same way as one set on the subnet.
+// newDHCP4SubnetModel takes from the previous state which of the values that Kea
+// always reports are managed, because it reports an inherited one the same way as
+// one set on the subnet.
 func newDHCP4SubnetModel(
-	ctx context.Context, s client.FoundSubnet, previousAllocator types.String,
+	ctx context.Context, s client.FoundSubnet, previous dhcp4SubnetModel,
 ) (*dhcp4SubnetModel, diag.Diagnostics) {
 	pools := make([]poolModel, len(s.Pools))
 	for i, pool := range s.Pools {
@@ -306,6 +369,9 @@ func newDHCP4SubnetModel(
 
 	set, diags := types.SetValueFrom(ctx, poolObjectType, pools)
 
+	options, optionDiags := newDHCPOptionsSet(ctx, s.Options, previous.Options)
+	diags.Append(optionDiags...)
+
 	model := &dhcp4SubnetModel{
 		ID:        types.StringValue(subnetID(s.ID)),
 		SubnetID:  types.Int64Value(int64(s.ID)),
@@ -313,13 +379,14 @@ func newDHCP4SubnetModel(
 		Interface: types.StringNull(),
 		Allocator: types.StringValue(s.Allocator),
 		Pools:     set,
+		Options:   options,
 	}
 
 	if s.Interface != "" {
 		model.Interface = types.StringValue(s.Interface)
 	}
 
-	if previousAllocator.IsNull() && s.Allocator == s.InheritedAllocator {
+	if previous.Allocator.IsNull() && s.Allocator == s.InheritedAllocator {
 		model.Allocator = types.StringNull()
 	}
 
