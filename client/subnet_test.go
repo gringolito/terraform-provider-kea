@@ -29,10 +29,15 @@ const configured = `{"id": 1, "subnet": "10.0.0.0/24", "interface": "eth0", "all
 const writeSubnet = `{"command": "config-write"}`
 
 func TestFindSubnet(t *testing.T) {
+	lifetime := int64(3600)
 	expected := client.FoundSubnet{
 		ID: 1, Prefix: "10.0.0.0/24", Interface: "eth0", Allocator: "random",
-		Pools:              []string{"10.0.0.64/26", "10.0.0.10-10.0.0.20"},
+		Pools:         []string{"10.0.0.64/26", "10.0.0.10-10.0.0.20"},
+		ValidLifetime: &lifetime, MinValidLifetime: &lifetime, MaxValidLifetime: &lifetime,
 		InheritedAllocator: "iterative",
+		Inherited: client.InheritedLifetimes{
+			ValidLifetime: true, MinValidLifetime: true, MaxValidLifetime: true,
+		},
 	}
 	cases := map[string]struct {
 		reply     string
@@ -135,8 +140,7 @@ func TestSetSubnet(t *testing.T) {
 			configReply(configured, ""),
 			client.Subnet{ID: 1, Prefix: "10.0.0.0/23", Pools: []string{"10.0.0.64 - 10.0.0.127", "10.0.1.1-10.0.1.9"}},
 			`{"id": 1, "subnet": "10.0.0.0/23", "match-client-id": false, "option-data": [],
-				"user-context": {"owner": "ops"}, "valid-lifetime": 3600, "min-valid-lifetime": 3600,
-				"max-valid-lifetime": 3600, "next-server": "0.0.0.0",
+				"user-context": {"owner": "ops"}, "next-server": "0.0.0.0",
 				"pools": [{"pool": "10.0.0.64/26", "option-data": [{"code": 3}]}, {"pool": "10.0.1.1-10.0.1.9"}]}`,
 		},
 		"sets what it manages": {
@@ -144,14 +148,13 @@ func TestSetSubnet(t *testing.T) {
 			client.Subnet{ID: 1, Prefix: "10.0.0.0/24", Interface: "eth1", Allocator: "iterative"},
 			`{"id": 1, "subnet": "10.0.0.0/24", "interface": "eth1", "allocator": "iterative", "pools": [],
 				"match-client-id": false, "option-data": [], "user-context": {"owner": "ops"},
-				"valid-lifetime": 3600, "min-valid-lifetime": 3600, "max-valid-lifetime": 3600,
 				"next-server": "0.0.0.0"}`,
 		},
 		"gives a shared network member the network's allocator": {
 			configReply("", member),
 			client.Subnet{ID: 1, Prefix: "10.0.0.0/24"},
 			`{"id": 1, "subnet": "10.0.0.0/24", "allocator": "flq", "pools": [], "valid-lifetime": 3600,
-				"min-valid-lifetime": 3600, "max-valid-lifetime": 3600, "next-server": "0.0.0.0",
+				"next-server": "0.0.0.0",
 				"match-client-id": false, "option-data": [], "user-context": {"owner": "ops"}}`,
 		},
 	}

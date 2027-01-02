@@ -15,6 +15,14 @@ resource "kea_dhcp4_subnet" "office" {
     { pool = "198.51.100.100-198.51.100.200" },
     { pool = "198.51.100.224/27" },
   ]
+
+  # Shorter leases than the server's, and a domain of its own in DNS.
+  valid_lifetime     = 1800
+  min_valid_lifetime = 900
+  max_valid_lifetime = 3600
+
+  ddns_send_updates      = true
+  ddns_qualifying_suffix = "office.example.org."
 }
 
 resource "kea_dhcp4_reservation" "nas" {

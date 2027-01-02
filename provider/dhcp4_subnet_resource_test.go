@@ -316,9 +316,8 @@ func TestAccDHCP4SubnetKeepsOtherSettings(t *testing.T) {
 			},
 			{
 				PreConfig: func() {
-					updateSubnet(t, `{"id": 105, "subnet": "10.105.0.0/24", "valid-lifetime": 600,
-						"min-valid-lifetime": 600, "max-valid-lifetime": 900, "next-server": "10.105.0.2",
-						"match-client-id": false, "authoritative": false, "ddns-send-updates": true,
+					updateSubnet(t, `{"id": 105, "subnet": "10.105.0.0/24", "next-server": "10.105.0.2",
+						"match-client-id": false, "authoritative": false, "t1-percent": 0.4,
 						"user-context": {"owner": "ops"},
 						"relay": {"ip-addresses": ["10.105.0.3"]},
 						"option-data": [{"name": "routers", "data": "10.105.0.1", "user-context": {"option": 1}}],

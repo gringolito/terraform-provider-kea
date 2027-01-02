@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 
@@ -45,6 +46,7 @@ type dhcp4SubnetModel struct {
 	Options   types.Set            `tfsdk:"options"`
 	Allocator types.String         `tfsdk:"allocator"`
 	Pools     types.Set            `tfsdk:"pools"`
+	dhcp4SubnetOverrides
 }
 
 type poolModel struct {
@@ -66,7 +68,8 @@ func (r *dhcp4SubnetResource) Schema(_ context.Context, _ resource.SchemaRequest
 		MarkdownDescription: "A subnet of the DHCPv4 server. The server needs the `libdhcp_subnet_cmds.so` " +
 			"hook library. Destroying the subnet also removes its reservations, including those Terraform " +
 			"doesn't manage. Updating a subnet that is in a shared network sets the values it inherits " +
-			"on the subnet itself.",
+			"on the subnet itself. Importing a subnet leaves a lease lifetime unset when it equals the one " +
+			"the subnet would inherit.",
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{
 				MarkdownDescription: "`subnet_id` as a string.",
@@ -124,6 +127,7 @@ func (r *dhcp4SubnetResource) Schema(_ context.Context, _ resource.SchemaRequest
 			},
 		},
 	}
+	maps.Copy(resp.Schema.Attributes, dhcp4SubnetOverrideAttributes())
 }
 
 func (r *dhcp4SubnetResource) Configure(
@@ -343,6 +347,8 @@ func (m dhcp4SubnetModel) subnet(ctx context.Context) (client.Subnet, diag.Diagn
 		Prefix:    m.Subnet.ValueString(),
 		Interface: m.Interface.ValueString(),
 		Allocator: m.Allocator.ValueString(),
+		Lifetimes: m.lifetimes(),
+		DDNS:      m.ddns(),
 	}
 	for _, pool := range pools {
 		subnet.Pools = append(subnet.Pools, pool.Pool.ValueString())
@@ -389,6 +395,8 @@ func newDHCP4SubnetModel(
 	if previous.Allocator.IsNull() && s.Allocator == s.InheritedAllocator {
 		model.Allocator = types.StringNull()
 	}
+
+	model.dhcp4SubnetOverrides = newDHCP4SubnetOverrides(s, previous.dhcp4SubnetOverrides)
 
 	return model, diags
 }
