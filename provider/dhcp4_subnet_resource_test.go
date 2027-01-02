@@ -321,7 +321,7 @@ func TestAccDHCP4SubnetKeepsOtherSettings(t *testing.T) {
 						"match-client-id": false, "authoritative": false, "ddns-send-updates": true,
 						"user-context": {"owner": "ops"},
 						"relay": {"ip-addresses": ["10.105.0.3"]},
-						"option-data": [{"name": "routers", "data": "10.105.0.1"}],
+						"option-data": [{"name": "routers", "data": "10.105.0.1", "user-context": {"option": 1}}],
 						"pools": [{"pool": "10.105.0.10-10.105.0.20", "user-context": {"pool": 1},
 							"option-data": [{"name": "routers", "data": "10.105.0.4"}]}]}`)
 					addReservation(t, map[string]any{
@@ -333,6 +333,7 @@ func TestAccDHCP4SubnetKeepsOtherSettings(t *testing.T) {
 				},
 				Config: subnetConfig(105, `interface = "eth0"
 					allocator = "random"
+					options = [{ name = "routers", data = "10.105.0.1" }]
 					pools = [`+first+`, { pool = "10.105.0.30-10.105.0.40" }]`),
 				Check: resource.ComposeAggregateTestCheckFunc(
 					checkSubnet(t, 105, `{"subnet": "10.105.0.0/24", "interface": "eth0", "allocator": "random",

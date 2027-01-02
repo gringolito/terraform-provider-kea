@@ -4,6 +4,13 @@ resource "kea_dhcp4_subnet" "office" {
   interface = "eth0"
   allocator = "random"
 
+  options = [
+    { name = "routers", data = "198.51.100.1" },
+    { name = "domain-name-servers", data = "198.51.100.2, 198.51.100.3" },
+    # An option the server has no name for, in hexadecimal.
+    { code = 224, data = "0A:0B" },
+  ]
+
   pools = [
     { pool = "198.51.100.100-198.51.100.200" },
     { pool = "198.51.100.224/27" },

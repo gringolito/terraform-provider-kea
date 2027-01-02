@@ -19,6 +19,13 @@ resource "kea_dhcp4_subnet" "office" {
   interface = "eth0"
   allocator = "random"
 
+  options = [
+    { name = "routers", data = "198.51.100.1" },
+    { name = "domain-name-servers", data = "198.51.100.2, 198.51.100.3" },
+    # An option the server has no name for, in hexadecimal.
+    { code = 224, data = "0A:0B" },
+  ]
+
   pools = [
     { pool = "198.51.100.100-198.51.100.200" },
     { pool = "198.51.100.224/27" },
@@ -44,11 +51,26 @@ resource "kea_dhcp4_reservation" "nas" {
 
 - `allocator` (String) How the server picks a free address from the pools: `iterative`, `random`, `flq` or, from Kea 3.2, `shared-flq`. Without it, the subnet follows the server's global allocator. Importing a subnet that has the global allocator leaves this attribute unset.
 - `interface` (String) Network interface of the server on which clients of this subnet are directly connected, such as `eth0`. Without it, the subnet is tied to no interface.
+- `options` (Attributes Set) DHCP options sent to the clients of the subnet. Without it, the subnet has none of its own. (see [below for nested schema](#nestedatt--options))
 - `pools` (Attributes Set) Address ranges the server leases addresses from. Without it, the subnet has none. (see [below for nested schema](#nestedatt--pools))
 
 ### Read-Only
 
 - `id` (String) `subnet_id` as a string.
+
+<a id="nestedatt--options"></a>
+### Nested Schema for `options`
+
+Optional:
+
+- `always_send` (Boolean) Whether the option is sent to clients that don't ask for it. Default: `false`.
+- `code` (Number) Code of the option, from 0 to 255, where `dhcp4` reserves 0 and 255. Use it for an option the server has no name for. Importing writes an option by `name` when it has one.
+- `csv_format` (Boolean) Whether `data` is written as the option's type, such as a list of addresses, rather than in hexadecimal. Default: `true` for an option that has a name and data.
+- `data` (String) Value of the option. Several values are separated by commas, such as `192.0.2.1, 192.0.2.2`. The value of an option the server has no name for is written in hexadecimal, such as `0A0B` or `0a:0b`. Without it, the option has none.
+- `name` (String) Name of the option, such as `routers` or `domain-name-servers`. An option needs a `name`, a `code` or both.
+- `never_send` (Boolean) Whether the option is withheld from clients, even when a setting of wider scope defines it. Default: `false`.
+- `space` (String) Option space, such as `vendor-4491`. Default: `dhcp4`, the space of the standard options.
+
 
 <a id="nestedatt--pools"></a>
 ### Nested Schema for `pools`
