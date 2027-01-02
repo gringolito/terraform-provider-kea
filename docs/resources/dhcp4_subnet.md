@@ -3,12 +3,12 @@
 page_title: "kea_dhcp4_subnet Resource - kea"
 subcategory: ""
 description: |-
-  A subnet of the DHCPv4 server. The server needs the libdhcp_subnet_cmds.so hook library. Destroying the subnet also removes its reservations, including those Terraform doesn't manage. Updating a subnet that is in a shared network sets the values it inherits on the subnet itself.
+  A subnet of the DHCPv4 server. The server needs the libdhcp_subnet_cmds.so hook library. Destroying the subnet also removes its reservations, including those Terraform doesn't manage. Updating a subnet that is in a shared network sets the values it inherits on the subnet itself. Importing a subnet leaves a lease lifetime unset when it equals the one the subnet would inherit.
 ---
 
 # kea_dhcp4_subnet (Resource)
 
-A subnet of the DHCPv4 server. The server needs the `libdhcp_subnet_cmds.so` hook library. Destroying the subnet also removes its reservations, including those Terraform doesn't manage. Updating a subnet that is in a shared network sets the values it inherits on the subnet itself.
+A subnet of the DHCPv4 server. The server needs the `libdhcp_subnet_cmds.so` hook library. Destroying the subnet also removes its reservations, including those Terraform doesn't manage. Updating a subnet that is in a shared network sets the values it inherits on the subnet itself. Importing a subnet leaves a lease lifetime unset when it equals the one the subnet would inherit.
 
 ## Example Usage
 
@@ -30,6 +30,14 @@ resource "kea_dhcp4_subnet" "office" {
     { pool = "198.51.100.100-198.51.100.200" },
     { pool = "198.51.100.224/27" },
   ]
+
+  # Shorter leases than the server's, and a domain of its own in DNS.
+  valid_lifetime     = 1800
+  min_valid_lifetime = 900
+  max_valid_lifetime = 3600
+
+  ddns_send_updates      = true
+  ddns_qualifying_suffix = "office.example.org."
 }
 
 resource "kea_dhcp4_reservation" "nas" {
@@ -50,9 +58,24 @@ resource "kea_dhcp4_reservation" "nas" {
 ### Optional
 
 - `allocator` (String) How the server picks a free address from the pools: `iterative`, `random`, `flq` or, from Kea 3.2, `shared-flq`. Without it, the subnet follows the server's global allocator. Importing a subnet that has the global allocator leaves this attribute unset.
+- `ddns_conflict_resolution_mode` (String) How an update treats a name that already has records: `check-with-dhcid`, `no-check-with-dhcid`, `check-exists-with-dhcid` or `no-check-without-dhcid`. Without it, the subnet inherits the server's setting.
+- `ddns_generated_prefix` (String) Prefix of the host names the server generates. Without it, the subnet inherits the server's setting.
+- `ddns_override_client_update` (Boolean) Whether the server updates the forward record for a client that asks to do it itself. Without it, the subnet inherits the server's setting.
+- `ddns_override_no_update` (Boolean) Whether the server updates DNS for a client that asks for no updates. Without it, the subnet inherits the server's setting.
+- `ddns_qualifying_suffix` (String) Domain suffix added to a host name that isn't fully qualified, such as `example.org`. Without it, the subnet inherits the server's setting.
+- `ddns_replace_client_name` (String) When the server replaces the host name a client sends with a generated one: `never`, `always`, `when-present` or `when-not-present`. Without it, the subnet inherits the server's setting.
+- `ddns_send_updates` (Boolean) Whether the server asks for DNS updates for leases of this subnet. Without it, the subnet inherits the server's setting.
+- `ddns_ttl` (Number) TTL of the DNS records in seconds. Without it, the subnet inherits the server's setting. Can't be used with `ddns_ttl_percent`, `ddns_ttl_min` or `ddns_ttl_max`.
+- `ddns_ttl_max` (Number) Longest TTL of the DNS records in seconds, at least `ddns_ttl_min`. Without it, the subnet inherits the server's setting. Can't be used with `ddns_ttl`.
+- `ddns_ttl_min` (Number) Shortest TTL of the DNS records in seconds, at most `ddns_ttl_max`. Without it, the subnet inherits the server's setting. Can't be used with `ddns_ttl`.
+- `ddns_ttl_percent` (Number) TTL of the DNS records as a fraction of the lease lifetime, such as `0.5`, with at most six significant digits. Without it, the subnet inherits the server's setting. Can't be used with `ddns_ttl`.
+- `ddns_update_on_renew` (Boolean) Whether the server updates DNS again each time a lease is renewed. Without it, the subnet inherits the server's setting.
 - `interface` (String) Network interface of the server on which clients of this subnet are directly connected, such as `eth0`. Without it, the subnet is tied to no interface.
+- `max_valid_lifetime` (Number) Longest lease lifetime in seconds that a client can ask for, at least `valid_lifetime`. Without it, the subnet inherits the server's, or uses its own `valid_lifetime` when the server has none.
+- `min_valid_lifetime` (Number) Shortest lease lifetime in seconds that a client can ask for, at most `valid_lifetime`. Without it, the subnet inherits the server's, or uses its own `valid_lifetime` when the server has none.
 - `options` (Attributes Set) DHCP options sent to the clients of the subnet. Without it, the subnet has none of its own. (see [below for nested schema](#nestedatt--options))
 - `pools` (Attributes Set) Address ranges the server leases addresses from. Without it, the subnet has none. (see [below for nested schema](#nestedatt--pools))
+- `valid_lifetime` (Number) Lease lifetime in seconds, from `min_valid_lifetime` to `max_valid_lifetime`. Without it, the subnet inherits the server's.
 
 ### Read-Only
 

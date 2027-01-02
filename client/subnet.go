@@ -23,14 +23,18 @@ type Subnet struct {
 	Options   []DHCPOption
 	// Pools are address ranges in the notations of ParsePoolRange.
 	Pools []string
+	Lifetimes
+	DDNS
 }
 
-// FoundSubnet is a subnet as the server has it, where Allocator is always set.
+// FoundSubnet is a subnet as the server has it, where Allocator and Lifetimes are
+// always set.
 type FoundSubnet struct {
 	Subnet
 
 	// InheritedAllocator is the allocator the subnet would have without its own.
 	InheritedAllocator string
+	InheritedLifetimes InheritedLifetimes
 }
 
 // RefusedError is a change the client doesn't send, because the server would
@@ -147,6 +151,7 @@ type configuredSubnet struct {
 	settings settings
 	// inherited holds what the subnet gets from its shared network and the global settings.
 	inherited settings
+	global    settings
 	shared    bool
 }
 
@@ -174,7 +179,7 @@ func (c *Client) configuredSubnet(ctx context.Context, id uint32) (configuredSub
 	match := func(subnet settings) bool { return string(subnet["id"]) == fmt.Sprint(id) }
 
 	if i := slices.IndexFunc(subnets, match); i >= 0 {
-		return configuredSubnet{settings: subnets[i], inherited: config.Dhcp4}, nil
+		return configuredSubnet{settings: subnets[i], inherited: config.Dhcp4, global: config.Dhcp4}, nil
 	}
 
 	for _, network := range networks {
@@ -187,7 +192,7 @@ func (c *Client) configuredSubnet(ctx context.Context, id uint32) (configuredSub
 			inherited := maps.Clone(config.Dhcp4)
 			maps.Copy(inherited, network)
 
-			return configuredSubnet{settings: members[i], inherited: inherited, shared: true}, nil
+			return configuredSubnet{settings: members[i], inherited: inherited, global: config.Dhcp4, shared: true}, nil
 		}
 	}
 
@@ -240,6 +245,10 @@ func (c *Client) findSubnet(ctx context.Context, id uint32) (FoundSubnet, error)
 		found.Pools = append(found.Pools, pool.Pool)
 	}
 
+	if err := readOverrides(&found, current); err != nil {
+		return FoundSubnet{}, err
+	}
+
 	return found, nil
 }
 
@@ -265,6 +274,10 @@ func (c *Client) addSubnet(ctx context.Context, s Subnet) error {
 		}
 
 		subnet["pools"] = pools
+	}
+
+	if err := putOverrides(subnet, s); err != nil {
+		return &unchangedError{err}
 	}
 
 	return c.subnetCommand(ctx, "subnet4-add", map[string]any{"subnet4": []any{subnet}})
@@ -311,7 +324,7 @@ func updatedSubnet(current configuredSubnet, s Subnet) (map[string]any, error) {
 	}
 
 	// What Kea filled in can't be told from what the subnet sets, and config-write
-	// saves both, so everything is sent back.
+	// saves both, so everything that isn't managed is sent back.
 	subnet := make(map[string]any, len(current.settings))
 	for key, value := range current.settings {
 		subnet[key] = value
@@ -340,6 +353,10 @@ func updatedSubnet(current configuredSubnet, s Subnet) (map[string]any, error) {
 	// the global one instead of the network's.
 	case current.shared:
 		subnet["allocator"] = current.inherited["allocator"]
+	}
+
+	if err := replaceOverrides(subnet, current, s); err != nil {
+		return nil, err
 	}
 
 	return subnet, nil
