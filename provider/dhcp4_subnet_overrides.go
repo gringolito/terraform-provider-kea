@@ -9,6 +9,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework-validators/int64validator"
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
 	"github.com/hashicorp/terraform-plugin-framework/path"
+	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
@@ -36,6 +37,47 @@ type dhcp4SubnetOverrides struct {
 	DDNSTTLMax                 types.Int64   `tfsdk:"ddns_ttl_max"`
 }
 
+var _ resource.ResourceWithConfigValidators = &dhcp4SubnetResource{}
+
+func (r *dhcp4SubnetResource) ConfigValidators(context.Context) []resource.ConfigValidator {
+	return []resource.ConfigValidator{
+		notGreaterThan{"min_valid_lifetime", "valid_lifetime"},
+		notGreaterThan{"valid_lifetime", "max_valid_lifetime"},
+		notGreaterThan{"min_valid_lifetime", "max_valid_lifetime"},
+		notGreaterThan{"ddns_ttl_min", "ddns_ttl_max"},
+	}
+}
+
+// notGreaterThan refuses a configuration whose lower number is above the higher one.
+type notGreaterThan struct {
+	lower, higher string
+}
+
+func (v notGreaterThan) Description(context.Context) string {
+	return v.lower + " must not be greater than " + v.higher
+}
+
+func (v notGreaterThan) MarkdownDescription(ctx context.Context) string {
+	return v.Description(ctx)
+}
+
+func (v notGreaterThan) ValidateResource(
+	ctx context.Context, req resource.ValidateConfigRequest, resp *resource.ValidateConfigResponse,
+) {
+	var lower, higher types.Int64
+
+	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root(v.lower), &lower)...)
+	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root(v.higher), &higher)...)
+
+	if lower.IsNull() || lower.IsUnknown() || higher.IsNull() || higher.IsUnknown() {
+		return
+	}
+
+	if lower.ValueInt64() > higher.ValueInt64() {
+		resp.Diagnostics.AddAttributeError(path.Root(v.lower), "Invalid Attribute Combination", v.Description(ctx))
+	}
+}
+
 // dhcp4SubnetOverrideAttributes are the schema of dhcp4SubnetOverrides.
 func dhcp4SubnetOverrideAttributes() map[string]schema.Attribute {
 	// Kea wraps a number outside this range into another one.
@@ -55,13 +97,14 @@ func dhcp4SubnetOverrideAttributes() map[string]schema.Attribute {
 	}
 
 	return map[string]schema.Attribute{
-		"valid_lifetime": seconds("Lease lifetime in seconds. Without it, the subnet inherits the server's."),
-		"min_valid_lifetime": seconds("Shortest lease lifetime in seconds that a client can ask for. " +
-			"Without it, the subnet inherits the server's, or uses its own `valid_lifetime` when the server " +
-			"has none."),
-		"max_valid_lifetime": seconds("Longest lease lifetime in seconds that a client can ask for. " +
-			"Without it, the subnet inherits the server's, or uses its own `valid_lifetime` when the server " +
-			"has none."),
+		"valid_lifetime": seconds("Lease lifetime in seconds, from `min_valid_lifetime` to " +
+			"`max_valid_lifetime`. Without it, the subnet inherits the server's."),
+		"min_valid_lifetime": seconds("Shortest lease lifetime in seconds that a client can ask for, at " +
+			"most `valid_lifetime`. Without it, the subnet inherits the server's, or uses its own " +
+			"`valid_lifetime` when the server has none."),
+		"max_valid_lifetime": seconds("Longest lease lifetime in seconds that a client can ask for, at " +
+			"least `valid_lifetime`. Without it, the subnet inherits the server's, or uses its own " +
+			"`valid_lifetime` when the server has none."),
 		"ddns_send_updates": flag("Whether the server asks for DNS updates for leases of this subnet. " +
 			"Without it, the subnet inherits the server's setting."),
 		"ddns_override_no_update": flag("Whether the server updates DNS for a client that asks for no " +
@@ -98,10 +141,10 @@ func dhcp4SubnetOverrideAttributes() map[string]schema.Attribute {
 				path.MatchRoot("ddns_ttl_percent"), path.MatchRoot("ddns_ttl_min"), path.MatchRoot("ddns_ttl_max"),
 			)},
 		},
-		"ddns_ttl_min": seconds("Shortest TTL of the DNS records in seconds. Without it, the subnet " +
-			"inherits the server's setting."),
-		"ddns_ttl_max": seconds("Longest TTL of the DNS records in seconds. Without it, the subnet " +
-			"inherits the server's setting."),
+		"ddns_ttl_min": seconds("Shortest TTL of the DNS records in seconds, at most `ddns_ttl_max`. " +
+			"Without it, the subnet inherits the server's setting. Can't be used with `ddns_ttl`."),
+		"ddns_ttl_max": seconds("Longest TTL of the DNS records in seconds, at least `ddns_ttl_min`. " +
+			"Without it, the subnet inherits the server's setting. Can't be used with `ddns_ttl`."),
 	}
 }
 
@@ -143,11 +186,11 @@ func newDHCP4SubnetOverrides(s client.FoundSubnet, previous dhcp4SubnetOverrides
 	}
 
 	return dhcp4SubnetOverrides{
-		ValidLifetime: lifetime(previous.ValidLifetime, s.ValidLifetime, s.Inherited.ValidLifetime),
+		ValidLifetime: lifetime(previous.ValidLifetime, s.ValidLifetime, s.InheritedLifetimes.ValidLifetime),
 		MinValidLifetime: lifetime(previous.MinValidLifetime, s.MinValidLifetime,
-			s.Inherited.MinValidLifetime),
+			s.InheritedLifetimes.MinValidLifetime),
 		MaxValidLifetime: lifetime(previous.MaxValidLifetime, s.MaxValidLifetime,
-			s.Inherited.MaxValidLifetime),
+			s.InheritedLifetimes.MaxValidLifetime),
 		DDNSSendUpdates:            types.BoolPointerValue(s.SendUpdates),
 		DDNSOverrideNoUpdate:       types.BoolPointerValue(s.OverrideNoUpdate),
 		DDNSOverrideClientUpdate:   types.BoolPointerValue(s.OverrideClientUpdate),

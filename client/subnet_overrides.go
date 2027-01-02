@@ -84,14 +84,13 @@ func replaceOverrides(subnet map[string]any, current configuredSubnet, s Subnet)
 	// The server fills a subnet of a shared network that omits a lifetime with the
 	// global one instead of the network's.
 	if current.shared {
-		keys := []string{"valid-lifetime"}
-		// A bound of the network could exclude the lifetimes the subnet sets.
-		if s.Lifetimes == (Lifetimes{}) {
-			keys = append(keys, "min-valid-lifetime", "max-valid-lifetime")
-		}
+		for _, key := range []string{"valid-lifetime", "min-valid-lifetime", "max-valid-lifetime"} {
+			value, ok := current.inherited[key]
+			// Kea reports a bound the network doesn't set as equal to its
+			// valid-lifetime, which could exclude the one the subnet sets.
+			unset := key != "valid-lifetime" && bytes.Equal(value, current.inherited["valid-lifetime"])
 
-		for _, key := range keys {
-			if value, ok := current.inherited[key]; ok {
+			if ok && (!unset || s.ValidLifetime == nil) {
 				subnet[key] = value
 			}
 		}
@@ -101,31 +100,45 @@ func replaceOverrides(subnet map[string]any, current configuredSubnet, s Subnet)
 }
 
 func readOverrides(found *FoundSubnet, current configuredSubnet) error {
-	var inherited, global Lifetimes
+	set, setErr := decodeLifetimes(current.settings)
+	inherited, inheritedErr := decodeLifetimes(current.inherited)
+	global, globalErr := decodeLifetimes(current.global)
 
-	if err := errors.Join(
-		convert(current.settings, &found.Lifetimes),
-		convert(current.settings, &found.DDNS),
-		convert(current.inherited, &inherited),
-		convert(current.global, &global),
-	); err != nil {
+	if err := errors.Join(setErr, inheritedErr, globalErr, convert(current.settings, &found.DDNS)); err != nil {
 		return err
 	}
 
-	same := func(a, b *int64) bool { return a != nil && b != nil && *a == *b }
-	valid := found.ValidLifetime
+	found.Lifetimes = set
 
-	// Without bounds of its own, a subnet has the global ones or else its
-	// valid-lifetime, and in a shared network it can also have the network's.
-	found.Inherited = InheritedLifetimes{
-		ValidLifetime: same(valid, inherited.ValidLifetime),
-		MinValidLifetime: same(found.MinValidLifetime, inherited.MinValidLifetime) ||
-			same(found.MinValidLifetime, cmp.Or(global.MinValidLifetime, valid)),
-		MaxValidLifetime: same(found.MaxValidLifetime, inherited.MaxValidLifetime) ||
-			same(found.MaxValidLifetime, cmp.Or(global.MaxValidLifetime, valid)),
+	same := func(a, b *int64) bool { return a != nil && b != nil && *a == *b }
+
+	// A bound that the network or the global settings set reaches the subnet.
+	// Without one, the subnet has the global bound or else its valid-lifetime.
+	inheritedBound := func(found, reported, global *int64) bool {
+		unset := reported == nil || same(reported, inherited.ValidLifetime)
+
+		return same(found, reported) || unset && same(found, cmp.Or(global, set.ValidLifetime))
+	}
+
+	found.InheritedLifetimes = InheritedLifetimes{
+		ValidLifetime:    same(set.ValidLifetime, inherited.ValidLifetime),
+		MinValidLifetime: inheritedBound(set.MinValidLifetime, inherited.MinValidLifetime, global.MinValidLifetime),
+		MaxValidLifetime: inheritedBound(set.MaxValidLifetime, inherited.MaxValidLifetime, global.MaxValidLifetime),
 	}
 
 	return nil
+}
+
+func decodeLifetimes(from settings) (Lifetimes, error) {
+	var lifetimes Lifetimes
+
+	err := errors.Join(
+		decode(from, "valid-lifetime", &lifetimes.ValidLifetime),
+		decode(from, "min-valid-lifetime", &lifetimes.MinValidLifetime),
+		decode(from, "max-valid-lifetime", &lifetimes.MaxValidLifetime),
+	)
+
+	return lifetimes, err
 }
 
 // convert reads from into out by way of their JSON forms.

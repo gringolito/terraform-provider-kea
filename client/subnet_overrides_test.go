@@ -20,6 +20,9 @@ func boundedConfig(globalBounds, subnets, networks string) string {
 const (
 	bounds  = `"min-valid-lifetime": 1000, "max-valid-lifetime": 9000,`
 	network = `{"valid-lifetime": 2000, "min-valid-lifetime": 1500, "max-valid-lifetime": 2500, "subnet4": [%s]}`
+	// Kea reports the bounds a network doesn't set as equal to its valid-lifetime.
+	unboundedNetwork = `{"valid-lifetime": 2000, "min-valid-lifetime": 2000, "max-valid-lifetime": 2000,
+		"subnet4": [%s]}`
 )
 
 func lifetimesOf(valid, minimum, maximum int) string {
@@ -44,14 +47,20 @@ func TestFindSubnetInheritedLifetimes(t *testing.T) {
 		"bounds of its own, without global ones": {
 			boundedConfig("", lifetimesOf(3600, 600, 7200), ""), true, false, false,
 		},
+		"bounds equal to its own valid lifetime, with global ones": {
+			boundedConfig(bounds, lifetimesOf(2000, 2000, 2000), ""), false, false, false,
+		},
 		"a member with the network's": {
 			boundedConfig(bounds, "", member(lifetimesOf(2000, 1500, 2500))), true, true, true,
 		},
-		"a member with a valid lifetime of its own": {
-			boundedConfig(bounds, "", member(lifetimesOf(5000, 1000, 9000))), false, true, true,
+		"a member that lost the network's bounds": {
+			boundedConfig(bounds, "", member(lifetimesOf(2000, 1000, 9000))), true, false, false,
 		},
-		"a member with the global valid lifetime": {
-			boundedConfig("", "", member(lifetimesOf(3600, 3600, 3600))), false, true, true,
+		"a member of a network without bounds, with a valid lifetime of its own": {
+			boundedConfig("", "", fmt.Sprintf(unboundedNetwork, lifetimesOf(600, 600, 600))), false, true, true,
+		},
+		"a member of a network without bounds, with the global valid lifetime": {
+			boundedConfig("", "", fmt.Sprintf(unboundedNetwork, lifetimesOf(3600, 3600, 3600))), false, true, true,
 		},
 	}
 
@@ -64,7 +73,7 @@ func TestFindSubnetInheritedLifetimes(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, client.InheritedLifetimes{
 				ValidLifetime: tc.valid, MinValidLifetime: tc.minimum, MaxValidLifetime: tc.maximum,
-			}, found.Inherited)
+			}, found.InheritedLifetimes)
 		})
 	}
 }
@@ -109,6 +118,17 @@ func TestSubnetOverridesAreSent(t *testing.T) {
 		assert.Contains(t, kea.requests()[0], `"ddns-ttl-percent":1.0`)
 	})
 
+	// A number with an exponent needs no decimal point.
+	t.Run("with a small TTL share", func(t *testing.T) {
+		kea := &fakeKea{}
+		percent := 0.00001
+		subnet := client.Subnet{ID: 1, Prefix: "10.0.0.0/24", TTLPercent: &percent}
+
+		require.NoError(t, newClient(t, kea).AddSubnet(t.Context(), subnet))
+
+		assert.Contains(t, kea.requests()[0], `"ddns-ttl-percent":1e-05,`)
+	})
+
 	t.Run("on update", func(t *testing.T) {
 		kea := &fakeKea{replies: map[string][]string{"config-get": {configReply(configured, "")}}}
 		subnet := everyOverride()
@@ -138,16 +158,21 @@ func TestSetSubnetLeavesOutWhatIsInherited(t *testing.T) {
 			client.Lifetimes{},
 			`, "valid-lifetime": 2000, "min-valid-lifetime": 1500, "max-valid-lifetime": 2500, "allocator": "iterative"`,
 		},
-		// The network's bounds could exclude the new value.
 		"of a network member with a valid lifetime": {
 			boundedConfig(bounds, "", fmt.Sprintf(network, current)),
+			client.Lifetimes{ValidLifetime: &valid},
+			`, "valid-lifetime": 700, "min-valid-lifetime": 1500, "max-valid-lifetime": 2500, "allocator": "iterative"`,
+		},
+		// Bounds Kea filled in could exclude the new value.
+		"of a member of a network without bounds, with a valid lifetime": {
+			boundedConfig(bounds, "", fmt.Sprintf(unboundedNetwork, current)),
 			client.Lifetimes{ValidLifetime: &valid},
 			`, "valid-lifetime": 700, "allocator": "iterative"`,
 		},
 		"of a network member with a minimum": {
 			boundedConfig(bounds, "", fmt.Sprintf(network, current)),
 			client.Lifetimes{MinValidLifetime: &minimum},
-			`, "valid-lifetime": 2000, "min-valid-lifetime": 650, "allocator": "iterative"`,
+			`, "valid-lifetime": 2000, "min-valid-lifetime": 650, "max-valid-lifetime": 2500, "allocator": "iterative"`,
 		},
 	}
 

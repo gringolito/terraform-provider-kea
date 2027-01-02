@@ -142,6 +142,24 @@ func TestAccDHCP4SubnetWithOnlyAValidLifetime(t *testing.T) {
 	})
 }
 
+// Kea reports a bound the subnet doesn't set the same way as one equal to the global.
+func TestAccDHCP4SubnetBoundEqualToTheInheritedOne(t *testing.T) {
+	for _, bound := range []string{"min_valid_lifetime", "max_valid_lifetime"} {
+		t.Run(bound, func(t *testing.T) {
+			config := subnetConfig(139, bound+" = 3600")
+
+			resource.Test(t, resource.TestCase{
+				ProtoV6ProviderFactories: protoV6ProviderFactories,
+				CheckDestroy:             checkNoSubnets(t, 139),
+				Steps: []resource.TestStep{
+					{Config: config, Check: resource.TestCheckResourceAttr(subnetResourceName, bound, "3600")},
+					{Config: config, PlanOnly: true},
+				},
+			})
+		})
+	}
+}
+
 // setGlobals changes the global lifetime and suffix the way a change of global
 // settings has to, without leaving the inherited lifetimes on the subnets.
 func setGlobals(t *testing.T, lifetime int, suffix string) {
@@ -296,8 +314,7 @@ func TestAccDHCP4SubnetRejectedOverrides(t *testing.T) {
 		attributes, message string
 	}{
 		{`max_valid_lifetime = 100`, "is not less than max-valid-lifetime (100)"},
-		{"valid_lifetime = 600\n min_valid_lifetime = 700", "the value of min-valid-lifetime (700) is not less than"},
-		{"ddns_ttl_min = 900\n ddns_ttl_max = 100", "ddns-ttl-max: 100 must be greater than ddns-ttl-min: 900"},
+		{`min_valid_lifetime = 7200`, "the value of min-valid-lifetime (7200) is not less than"},
 	}
 
 	steps := []resource.TestStep{{Config: valid, Check: remember}}
@@ -334,6 +351,22 @@ func TestAccDHCP4SubnetInvalidOverrides(t *testing.T) {
 		"a TTL share Kea rounds":   {`ddns_ttl_percent = 0.1234567`, "at most six significant digits"},
 		"a TTL and a share of one": {"ddns_ttl = 60\n ddns_ttl_percent = 0.5", "Invalid Attribute Combination"},
 		"a TTL and its minimum":    {"ddns_ttl = 60\n ddns_ttl_min = 30", "Invalid Attribute Combination"},
+		"a TTL and its maximum":    {"ddns_ttl = 60\n ddns_ttl_max = 90", "Invalid Attribute Combination"},
+		"a minimum above the lifetime": {
+			"valid_lifetime = 600\n min_valid_lifetime = 700",
+			"min_valid_lifetime must not be greater than valid_lifetime",
+		},
+		"a lifetime above the maximum": {
+			"valid_lifetime = 600\n max_valid_lifetime = 500",
+			"valid_lifetime must not be greater than max_valid_lifetime",
+		},
+		"a minimum above the maximum": {
+			"min_valid_lifetime = 700\n max_valid_lifetime = 500",
+			"min_valid_lifetime must not be greater than max_valid_lifetime",
+		},
+		"a minimum TTL above the maximum": {
+			"ddns_ttl_min = 900\n ddns_ttl_max = 100", "ddns_ttl_min must not be greater than ddns_ttl_max",
+		},
 	}
 
 	for name, tc := range cases {
@@ -348,6 +381,112 @@ func TestAccDHCP4SubnetInvalidOverrides(t *testing.T) {
 			})
 		})
 	}
+}
+
+// A value the server accepts plans without an error.
+func TestAccDHCP4SubnetAcceptedOverrides(t *testing.T) {
+	cases := []string{
+		`valid_lifetime = 4294967295`,
+		`ddns_ttl_percent = 0.123456`,
+		`ddns_ttl_percent = 1.5`,
+		"min_valid_lifetime = 600\n valid_lifetime = 600\n max_valid_lifetime = 600",
+		"ddns_ttl_min = 60\n ddns_ttl_max = 60",
+		`ddns_replace_client_name = "never"`,
+		`ddns_replace_client_name = "always"`,
+		`ddns_replace_client_name = "when-present"`,
+		`ddns_replace_client_name = "when-not-present"`,
+		`ddns_conflict_resolution_mode = "check-with-dhcid"`,
+		`ddns_conflict_resolution_mode = "no-check-with-dhcid"`,
+		`ddns_conflict_resolution_mode = "check-exists-with-dhcid"`,
+		`ddns_conflict_resolution_mode = "no-check-without-dhcid"`,
+	}
+
+	for _, attributes := range cases {
+		t.Run(attributes, func(t *testing.T) {
+			resource.Test(t, resource.TestCase{
+				ProtoV6ProviderFactories: protoV6ProviderFactories,
+				Steps: []resource.TestStep{
+					{Config: subnetConfig(136, attributes), PlanOnly: true, ExpectNonEmptyPlan: true},
+				},
+			})
+		})
+	}
+}
+
+// addSharedNetwork adds a network with lifetimes of its own, holding subnet 138.
+// No resource can create one.
+func addSharedNetwork(t *testing.T) {
+	t.Helper()
+
+	setSharedNetworks(t, json.RawMessage(`{"name": "test", "valid-lifetime": 3600,
+		"min-valid-lifetime": 300, "max-valid-lifetime": 86400,
+		"subnet4": [{"id": 138, "subnet": "10.138.0.0/24", "valid-lifetime": 1800}]}`))
+}
+
+func setSharedNetworks(t *testing.T, networks ...any) {
+	t.Helper()
+
+	config := runningConfig(t)
+	delete(config, "hash")
+
+	dhcp4, ok := config["Dhcp4"].(map[string]any)
+	require.True(t, ok)
+
+	dhcp4["shared-networks"] = append([]any{}, networks...)
+
+	mustSend(t, "config-set", config)
+	mustSend(t, "config-write", nil)
+}
+
+func TestAccDHCP4SubnetKeepsTheLifetimesOfItsSharedNetwork(t *testing.T) {
+	config := func(attributes string) string {
+		return subnetConfig(138, "valid_lifetime = 1800\n"+attributes)
+	}
+	pools := `pools = [{ pool = "10.138.0.10-10.138.0.20" }]`
+	lifetimes := func(*terraform.State) error {
+		var running struct {
+			Dhcp4 struct {
+				Networks []struct {
+					Subnets []map[string]any `json:"subnet4"`
+				} `json:"shared-networks"`
+			}
+		}
+
+		encoded, err := json.Marshal(runningConfig(t))
+		require.NoError(t, err)
+		require.NoError(t, json.Unmarshal(encoded, &running))
+		require.Len(t, running.Dhcp4.Networks, 1)
+		require.Len(t, running.Dhcp4.Networks[0].Subnets, 1)
+
+		member := running.Dhcp4.Networks[0].Subnets[0]
+		for key, expected := range map[string]float64{
+			"valid-lifetime": 1800, "min-valid-lifetime": 300, "max-valid-lifetime": 86400,
+		} {
+			assert.InDelta(t, expected, member[key], 0, key)
+		}
+
+		return nil
+	}
+
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: protoV6ProviderFactories,
+		Steps: []resource.TestStep{
+			{
+				PreConfig: func() {
+					t.Cleanup(func() { setSharedNetworks(t) })
+					addSharedNetwork(t)
+				},
+				Config:             config(""),
+				ResourceName:       subnetResourceName,
+				ImportState:        true,
+				ImportStateId:      "138",
+				ImportStatePersist: true,
+			},
+			{Config: config(""), PlanOnly: true},
+			{Config: config(pools), Check: lifetimes},
+			{Config: config(pools), PlanOnly: true},
+		},
+	})
 }
 
 // outsideSubnet is subnet 137 with settings, changed by what changes holds. A nil

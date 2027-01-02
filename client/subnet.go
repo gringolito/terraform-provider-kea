@@ -34,7 +34,7 @@ type FoundSubnet struct {
 
 	// InheritedAllocator is the allocator the subnet would have without its own.
 	InheritedAllocator string
-	Inherited          InheritedLifetimes
+	InheritedLifetimes InheritedLifetimes
 }
 
 // RefusedError is a change the client doesn't send, because the server would

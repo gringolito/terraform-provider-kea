@@ -35,7 +35,7 @@ func TestFindSubnet(t *testing.T) {
 		Pools:         []string{"10.0.0.64/26", "10.0.0.10-10.0.0.20"},
 		ValidLifetime: &lifetime, MinValidLifetime: &lifetime, MaxValidLifetime: &lifetime,
 		InheritedAllocator: "iterative",
-		Inherited: client.InheritedLifetimes{
+		InheritedLifetimes: client.InheritedLifetimes{
 			ValidLifetime: true, MinValidLifetime: true, MaxValidLifetime: true,
 		},
 	}

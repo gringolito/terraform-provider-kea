@@ -66,16 +66,16 @@ resource "kea_dhcp4_reservation" "nas" {
 - `ddns_replace_client_name` (String) When the server replaces the host name a client sends with a generated one: `never`, `always`, `when-present` or `when-not-present`. Without it, the subnet inherits the server's setting.
 - `ddns_send_updates` (Boolean) Whether the server asks for DNS updates for leases of this subnet. Without it, the subnet inherits the server's setting.
 - `ddns_ttl` (Number) TTL of the DNS records in seconds. Without it, the subnet inherits the server's setting. Can't be used with `ddns_ttl_percent`, `ddns_ttl_min` or `ddns_ttl_max`.
-- `ddns_ttl_max` (Number) Longest TTL of the DNS records in seconds. Without it, the subnet inherits the server's setting.
-- `ddns_ttl_min` (Number) Shortest TTL of the DNS records in seconds. Without it, the subnet inherits the server's setting.
+- `ddns_ttl_max` (Number) Longest TTL of the DNS records in seconds, at least `ddns_ttl_min`. Without it, the subnet inherits the server's setting. Can't be used with `ddns_ttl`.
+- `ddns_ttl_min` (Number) Shortest TTL of the DNS records in seconds, at most `ddns_ttl_max`. Without it, the subnet inherits the server's setting. Can't be used with `ddns_ttl`.
 - `ddns_ttl_percent` (Number) TTL of the DNS records as a fraction of the lease lifetime, such as `0.5`, with at most six significant digits. Without it, the subnet inherits the server's setting. Can't be used with `ddns_ttl`.
 - `ddns_update_on_renew` (Boolean) Whether the server updates DNS again each time a lease is renewed. Without it, the subnet inherits the server's setting.
 - `interface` (String) Network interface of the server on which clients of this subnet are directly connected, such as `eth0`. Without it, the subnet is tied to no interface.
-- `max_valid_lifetime` (Number) Longest lease lifetime in seconds that a client can ask for. Without it, the subnet inherits the server's, or uses its own `valid_lifetime` when the server has none.
-- `min_valid_lifetime` (Number) Shortest lease lifetime in seconds that a client can ask for. Without it, the subnet inherits the server's, or uses its own `valid_lifetime` when the server has none.
+- `max_valid_lifetime` (Number) Longest lease lifetime in seconds that a client can ask for, at least `valid_lifetime`. Without it, the subnet inherits the server's, or uses its own `valid_lifetime` when the server has none.
+- `min_valid_lifetime` (Number) Shortest lease lifetime in seconds that a client can ask for, at most `valid_lifetime`. Without it, the subnet inherits the server's, or uses its own `valid_lifetime` when the server has none.
 - `options` (Attributes Set) DHCP options sent to the clients of the subnet. Without it, the subnet has none of its own. (see [below for nested schema](#nestedatt--options))
 - `pools` (Attributes Set) Address ranges the server leases addresses from. Without it, the subnet has none. (see [below for nested schema](#nestedatt--pools))
-- `valid_lifetime` (Number) Lease lifetime in seconds. Without it, the subnet inherits the server's.
+- `valid_lifetime` (Number) Lease lifetime in seconds, from `min_valid_lifetime` to `max_valid_lifetime`. Without it, the subnet inherits the server's.
 
 ### Read-Only
 
