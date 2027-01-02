@@ -26,7 +26,9 @@ the subnet sets them.
   from overrides of the same value by what Kea reports.
 - Kea fills the allocator or a lifetime left out of a subnet in a shared network from the global
   settings instead of the network (seen on 3.0.5 and 3.2.1), so the network's is sent with such a
-  subnet. Kea reports a bound the network doesn't set as equal to its `valid-lifetime`; such a bound
-  is left out when the subnet manages `valid-lifetime`, because it would exclude the new value.
+  subnet. Without a global bound, Kea reports a bound the network doesn't set as equal to the
+  network's `valid-lifetime`. Such a bound is left out when the subnet manages `valid-lifetime`,
+  because it could exclude the new value. A bound the network does set to its `valid-lifetime`
+  looks the same, and is lost from that subnet.
 - Importing a subnet whose configuration writes the global allocator, or a lifetime equal to the
   inherited one, plans one update.

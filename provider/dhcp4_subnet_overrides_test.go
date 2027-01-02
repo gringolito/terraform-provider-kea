@@ -443,8 +443,8 @@ func TestAccDHCP4SubnetKeepsTheLifetimesOfItsSharedNetwork(t *testing.T) {
 		return subnetConfig(138, "valid_lifetime = 1800\n"+attributes)
 	}
 	pools := `pools = [{ pool = "10.138.0.10-10.138.0.20" }]`
-	lifetimes := func(*terraform.State) error {
-		var running struct {
+	members := func(config map[string]any) []map[string]any {
+		var decoded struct {
 			Dhcp4 struct {
 				Networks []struct {
 					Subnets []map[string]any `json:"subnet4"`
@@ -452,17 +452,23 @@ func TestAccDHCP4SubnetKeepsTheLifetimesOfItsSharedNetwork(t *testing.T) {
 			}
 		}
 
-		encoded, err := json.Marshal(runningConfig(t))
+		encoded, err := json.Marshal(config)
 		require.NoError(t, err)
-		require.NoError(t, json.Unmarshal(encoded, &running))
-		require.Len(t, running.Dhcp4.Networks, 1)
-		require.Len(t, running.Dhcp4.Networks[0].Subnets, 1)
+		require.NoError(t, json.Unmarshal(encoded, &decoded))
+		require.Len(t, decoded.Dhcp4.Networks, 1)
 
-		member := running.Dhcp4.Networks[0].Subnets[0]
-		for key, expected := range map[string]float64{
-			"valid-lifetime": 1800, "min-valid-lifetime": 300, "max-valid-lifetime": 86400,
-		} {
-			assert.InDelta(t, expected, member[key], 0, key)
+		return decoded.Dhcp4.Networks[0].Subnets
+	}
+	lifetimes := func(*terraform.State) error {
+		for name, config := range map[string]map[string]any{"running": runningConfig(t), "saved": savedConfig(t)} {
+			found := members(config)
+			require.Len(t, found, 1, "%s configuration", name)
+
+			for key, expected := range map[string]float64{
+				"valid-lifetime": 1800, "min-valid-lifetime": 300, "max-valid-lifetime": 86400,
+			} {
+				assert.InDelta(t, expected, found[0][key], 0, "%s, %s configuration", key, name)
+			}
 		}
 
 		return nil
@@ -470,6 +476,12 @@ func TestAccDHCP4SubnetKeepsTheLifetimesOfItsSharedNetwork(t *testing.T) {
 
 	resource.Test(t, resource.TestCase{
 		ProtoV6ProviderFactories: protoV6ProviderFactories,
+		CheckDestroy: func(*terraform.State) error {
+			assert.Empty(t, members(runningConfig(t)), "running configuration")
+			assert.Empty(t, members(savedConfig(t)), "saved configuration")
+
+			return nil
+		},
 		Steps: []resource.TestStep{
 			{
 				PreConfig: func() {

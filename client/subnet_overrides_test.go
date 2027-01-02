@@ -50,6 +50,9 @@ func TestFindSubnetInheritedLifetimes(t *testing.T) {
 		"bounds equal to its own valid lifetime, with global ones": {
 			boundedConfig(bounds, lifetimesOf(2000, 2000, 2000), ""), false, false, false,
 		},
+		"bounds equal to its own valid lifetime, with only a global minimum": {
+			boundedConfig(`"min-valid-lifetime": 3600,`, lifetimesOf(5000, 5000, 5000), ""), false, false, true,
+		},
 		"a member with the network's": {
 			boundedConfig(bounds, "", member(lifetimesOf(2000, 1500, 2500))), true, true, true,
 		},
@@ -146,7 +149,7 @@ func TestSubnetOverridesAreSent(t *testing.T) {
 func TestSetSubnetLeavesOutWhatIsInherited(t *testing.T) {
 	current := `{"id": 1, "subnet": "10.0.0.0/24", "valid-lifetime": 600, "min-valid-lifetime": 300,
 		"max-valid-lifetime": 900, ` + everyDDNSSetting + `}`
-	valid, minimum := int64(700), int64(650)
+	valid, minimum, networkValid := int64(700), int64(650), int64(1800)
 	cases := map[string]struct {
 		config    string
 		lifetimes client.Lifetimes
@@ -160,14 +163,25 @@ func TestSetSubnetLeavesOutWhatIsInherited(t *testing.T) {
 		},
 		"of a network member with a valid lifetime": {
 			boundedConfig(bounds, "", fmt.Sprintf(network, current)),
-			client.Lifetimes{ValidLifetime: &valid},
-			`, "valid-lifetime": 700, "min-valid-lifetime": 1500, "max-valid-lifetime": 2500, "allocator": "iterative"`,
+			client.Lifetimes{ValidLifetime: &networkValid},
+			`, "valid-lifetime": 1800, "min-valid-lifetime": 1500, "max-valid-lifetime": 2500, "allocator": "iterative"`,
 		},
 		// Bounds Kea filled in could exclude the new value.
 		"of a member of a network without bounds, with a valid lifetime": {
-			boundedConfig(bounds, "", fmt.Sprintf(unboundedNetwork, current)),
+			boundedConfig("", "", fmt.Sprintf(unboundedNetwork, current)),
 			client.Lifetimes{ValidLifetime: &valid},
 			`, "valid-lifetime": 700, "allocator": "iterative"`,
+		},
+		"of a member of a network without bounds, with nothing of its own": {
+			boundedConfig("", "", fmt.Sprintf(unboundedNetwork, current)),
+			client.Lifetimes{},
+			`, "valid-lifetime": 2000, "min-valid-lifetime": 2000, "max-valid-lifetime": 2000, "allocator": "iterative"`,
+		},
+		// With global bounds, a bound of the network is one it sets.
+		"of a member of a network with a maximum equal to its valid lifetime": {
+			boundedConfig(bounds, "", fmt.Sprintf(unboundedNetwork, current)),
+			client.Lifetimes{ValidLifetime: &valid},
+			`, "valid-lifetime": 700, "min-valid-lifetime": 2000, "max-valid-lifetime": 2000, "allocator": "iterative"`,
 		},
 		"of a network member with a minimum": {
 			boundedConfig(bounds, "", fmt.Sprintf(network, current)),
