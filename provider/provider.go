@@ -3,8 +3,10 @@ package provider
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
+	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/provider"
 	"github.com/hashicorp/terraform-plugin-framework/provider/schema"
@@ -66,9 +68,33 @@ func (p *keaProvider) Configure(ctx context.Context, req provider.ConfigureReque
 	resp.ResourceData = &providerData{dhcp4: dhcp4}
 }
 
+func dhcp4Client(configured any) (*client.Client, diag.Diagnostics) {
+	var diags diag.Diagnostics
+
+	// Terraform validates a configuration before it configures the provider.
+	if configured == nil {
+		return nil, diags
+	}
+
+	data, ok := configured.(*providerData)
+	if !ok {
+		diags.AddError("Unexpected provider data", fmt.Sprintf("Got %T.", configured))
+
+		return nil, diags
+	}
+
+	if data.dhcp4 == nil {
+		diags.AddError("DHCPv4 server not configured",
+			"Add a `dhcp4` block to the provider configuration, or set the KEA_DHCP4_ADDRESS environment variable.")
+	}
+
+	return data.dhcp4, diags
+}
+
 func (p *keaProvider) Resources(_ context.Context) []func() resource.Resource {
 	return []func() resource.Resource{
 		newDHCP4ReservationResource,
+		newDHCP4SubnetResource,
 	}
 }
 

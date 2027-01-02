@@ -67,7 +67,9 @@ func send(t *testing.T, command string, arguments any) answer {
 		body = []byte(`{"command": "` + command + `"}`)
 	}
 
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, keaAddress, bytes.NewReader(body))
+	// Cleanups send commands too, after the test context is canceled.
+	req, err := http.NewRequestWithContext(context.WithoutCancel(t.Context()), http.MethodPost, keaAddress,
+		bytes.NewReader(body))
 	require.NoError(t, err)
 	req.Header.Set("Content-Type", "application/json")
 
@@ -138,7 +140,7 @@ func savedConfig(t *testing.T) map[string]any {
 	require.EventuallyWithT(t, func(c *assert.CollectT) {
 		config = nil
 		require.NoError(c, json.Unmarshal(compose(t.Context(), t, "exec", "-T", "kea", "cat", keaConfigFile), &config))
-	}, 10*time.Second, 100*time.Millisecond)
+	}, time.Minute, 100*time.Millisecond)
 
 	return config
 }

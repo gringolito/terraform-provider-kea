@@ -191,6 +191,17 @@ func TestCanceledWriteIsCompletedAndSaved(t *testing.T) {
 	}
 }
 
+// Nothing was sent to change the server, so there is nothing to save or write again.
+func TestSetReservationWithoutTheCurrentOne(t *testing.T) {
+	kea := &fakeKea{replies: map[string][]string{"reservation-get": {drop}}}
+
+	err := newClient(t, kea).SetReservation(t.Context(), client.Reservation{ReservationKey: key})
+
+	require.Error(t, err)
+	assert.NotErrorAs(t, err, new(*client.UnansweredError))
+	assert.Equal(t, []string{"reservation-get"}, kea.commands(t))
+}
+
 func TestSetReservationAddsAMissingOne(t *testing.T) {
 	kea := &fakeKea{replies: map[string][]string{"reservation-get": {notFound}}}
 
