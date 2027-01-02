@@ -2,8 +2,8 @@
 package client
 
 import (
-	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -85,9 +85,12 @@ func (e *UnsavedError) Unwrap() error {
 // it is what keeps two changes from running at the same time.
 type Client struct {
 	address  string
+	socket   string
 	username string
 	password string
+	tls      *tls.Config
 	http     *http.Client
+	timeout  time.Duration
 
 	// writing is a lock that a canceled caller can stop waiting for.
 	writing chan struct{}
@@ -95,33 +98,75 @@ type Client struct {
 
 type Option func(*Client)
 
+// WithBasicAuth logs in to an HTTP or HTTPS control socket.
 func WithBasicAuth(username, password string) Option {
 	return func(c *Client) { c.username, c.password = username, password }
 }
 
-func WithHTTPClient(httpClient *http.Client) Option {
-	return func(c *Client) { c.http = httpClient }
+// WithTLSConfig sets the trusted authorities and the client certificate for HTTPS.
+// It and WithHTTPClient each replace the HTTP client, so the last one wins.
+func WithTLSConfig(config *tls.Config) Option {
+	return func(c *Client) { c.tls, c.http = config, nil }
 }
 
-// New returns a client for the HTTP control socket at address. It doesn't
+func WithHTTPClient(httpClient *http.Client) Option {
+	return func(c *Client) { c.tls, c.http = nil, httpClient }
+}
+
+// WithTimeout sets how long each request waits for an answer, 30 seconds by
+// default. A client given to WithHTTPClient keeps its own timeout over HTTP.
+func WithTimeout(timeout time.Duration) Option {
+	return func(c *Client) { c.timeout = timeout }
+}
+
+// New returns a client for the control socket at address, which is
+// http://host:port, https://host:port or unix:///path/to/socket. It doesn't
 // connect to the server.
 func New(address string, opts ...Option) (*Client, error) {
 	parsed, err := url.Parse(address)
 	// The address is left out of the error, because it may hold a password.
-	if err != nil || parsed.Scheme != "http" || parsed.Host == "" || parsed.User != nil {
-		return nil, errors.New("client: the address is not of the form http://host:port, without a user name or password")
+	if err != nil || !isControlSocket(parsed) {
+		return nil, errors.New("client: the address is not of the form http://host:port, https://host:port " +
+			"or unix:///path/to/socket, without a user name or password")
 	}
 
 	c := &Client{
 		address: address,
-		http:    &http.Client{Timeout: requestTimeout},
+		timeout: requestTimeout,
 		writing: make(chan struct{}, 1),
 	}
+	if parsed.Scheme == "unix" {
+		c.socket = parsed.Path
+	}
+
 	for _, opt := range opts {
 		opt(c)
 	}
 
+	if c.http == nil {
+		c.http = &http.Client{Timeout: c.timeout}
+
+		if c.tls != nil {
+			c.http.Transport = &http.Transport{Proxy: http.ProxyFromEnvironment, TLSClientConfig: c.tls}
+		}
+	}
+
 	return c, nil
+}
+
+func isControlSocket(address *url.URL) bool {
+	if address.User != nil {
+		return false
+	}
+
+	switch address.Scheme {
+	case "http", "https":
+		return address.Host != ""
+	case "unix":
+		return address.Host == "" && address.Path != ""
+	default:
+		return false
+	}
 }
 
 // write runs change and saves the configuration, without any other write in between.
@@ -184,59 +229,27 @@ func (c *Client) command(ctx context.Context, name string, args, out any) (err e
 		return fmt.Errorf("client: %s: encode request: %w", name, err)
 	}
 
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost, c.address, bytes.NewReader(body))
+	var reply answer
+
+	if c.socket != "" {
+		reply, err = c.exchangeUnix(ctx, name, body)
+	} else {
+		reply, err = c.exchangeHTTP(ctx, name, body)
+	}
+
 	if err != nil {
-		return fmt.Errorf("client: %s: %w", name, err)
+		return err
 	}
 
-	request.Header.Set("Content-Type", "application/json")
-
-	if c.username != "" {
-		request.SetBasicAuth(c.username, c.password)
-	}
-
-	response, err := c.http.Do(request)
-	if err != nil {
-		return fmt.Errorf("client: %s: %w", name, err)
-	}
-
-	defer func() { _ = response.Body.Close() }()
-
-	if response.StatusCode == http.StatusUnauthorized {
-		return &Error{
-			Command: name,
-			Result:  response.StatusCode,
-			Message: "authentication failed, check the username and password",
-		}
-	}
-
-	if response.StatusCode != http.StatusOK {
-		return fmt.Errorf("client: %s: HTTP status %s", name, response.Status)
-	}
-
-	var answers []struct {
-		Result    int             `json:"result"`
-		Text      string          `json:"text"`
-		Arguments json.RawMessage `json:"arguments"`
-	}
-
-	if err := json.NewDecoder(response.Body).Decode(&answers); err != nil {
-		return fmt.Errorf("client: %s: decode response: %w", name, err)
-	}
-
-	if len(answers) != 1 {
-		return fmt.Errorf("client: %s: expected one answer, got %d", name, len(answers))
-	}
-
-	if answers[0].Result != resultSuccess {
-		return &Error{Command: name, Result: answers[0].Result, Message: answers[0].Text}
+	if reply.Result != resultSuccess {
+		return &Error{Command: name, Result: reply.Result, Message: reply.Text}
 	}
 
 	if out == nil {
 		return nil
 	}
 
-	if err := json.Unmarshal(answers[0].Arguments, out); err != nil {
+	if err := json.Unmarshal(reply.Arguments, out); err != nil {
 		return fmt.Errorf("client: %s: decode arguments: %w", name, err)
 	}
 

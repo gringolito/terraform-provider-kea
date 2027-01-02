@@ -9,7 +9,7 @@ file the server has to start from. It is tested against Kea 3.0 and 3.2.
 
 ## Development
 
-You need Go, Terraform, [golangci-lint](https://golangci-lint.run) and Docker.
+You need Go, Terraform, [golangci-lint](https://golangci-lint.run), Docker and OpenSSL.
 
 | Command           | What it does                                                  |
 |-------------------|---------------------------------------------------------------|
