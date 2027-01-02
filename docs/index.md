@@ -91,7 +91,9 @@ start the DHCPv4 server from a configuration file that has:
 - the `libdhcp_host_cmds.so` hook library in `hooks-libraries`, needed by
   `kea_dhcp4_reservation`;
 - the `libdhcp_subnet_cmds.so` hook library in `hooks-libraries`, needed by
-  `kea_dhcp4_subnet`.
+  `kea_dhcp4_subnet`;
+- the `libdhcp_lease_cmds.so` hook library in `hooks-libraries`, needed only by the
+  `kea_dhcp4_leases` data source.
 
 ```json
 {
@@ -114,7 +116,8 @@ start the DHCPv4 server from a configuration file that has:
     ],
     "hooks-libraries": [
       { "library": "libdhcp_host_cmds.so" },
-      { "library": "libdhcp_subnet_cmds.so" }
+      { "library": "libdhcp_subnet_cmds.so" },
+      { "library": "libdhcp_lease_cmds.so" }
     ]
   }
 }
@@ -158,7 +161,7 @@ server**: it can change or delete any setting and read the whole configuration.
 
 ### Optional
 
-- `dhcp4` (Block, Optional) Connection to the DHCPv4 server. Required by the `kea_dhcp4_*` resources, unless the `KEA_DHCP4_*` environment variables are set. (see [below for nested schema](#nestedblock--dhcp4))
+- `dhcp4` (Block, Optional) Connection to the DHCPv4 server. Required by the `kea_dhcp4_*` resources and data sources, unless the `KEA_DHCP4_*` environment variables are set. (see [below for nested schema](#nestedblock--dhcp4))
 
 <a id="nestedblock--dhcp4"></a>
 ### Nested Schema for `dhcp4`

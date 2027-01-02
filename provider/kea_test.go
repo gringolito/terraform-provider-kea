@@ -33,7 +33,8 @@ const (
 	keaTLSCertAddress     = "https://127.0.0.1:8004"
 	keaTLSCertAuthAddress = "https://127.0.0.1:8005"
 	// keaSocketRelay carries bytes to and from the UNIX socket of Kea.
-	keaSocketRelay = "127.0.0.1:8006"
+	keaSocketRelay   = "127.0.0.1:8006"
+	keaLeasesAddress = "http://127.0.0.1:8010"
 
 	keaConfigFile = "/etc/kea/test-dhcp4.conf"
 
@@ -60,6 +61,12 @@ type answer struct {
 func send(t *testing.T, command string, arguments any) answer {
 	t.Helper()
 
+	return sendTo(t, keaAddress, command, arguments)
+}
+
+func sendTo(t *testing.T, address, command string, arguments any) answer {
+	t.Helper()
+
 	body, err := json.Marshal(map[string]any{"command": command, "arguments": arguments})
 	require.NoError(t, err)
 
@@ -68,7 +75,7 @@ func send(t *testing.T, command string, arguments any) answer {
 	}
 
 	// Cleanups send commands too, after the test context is canceled.
-	req, err := http.NewRequestWithContext(context.WithoutCancel(t.Context()), http.MethodPost, keaAddress,
+	req, err := http.NewRequestWithContext(context.WithoutCancel(t.Context()), http.MethodPost, address,
 		bytes.NewReader(body))
 	require.NoError(t, err)
 	req.Header.Set("Content-Type", "application/json")

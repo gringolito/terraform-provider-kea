@@ -42,6 +42,15 @@ services:
     volumes:
       - ./testing/kea-dhcp4-no-hooks.conf:/bootstrap.conf:ro
 
+  # Only this server has lease_cmds, so that resources are tested without it. Only the lease tests use
+  # it, so that they know every lease it holds.
+  kea-leases:
+    <<: *kea
+    ports:
+      - 127.0.0.1:8010:8000
+    volumes:
+      - ./testing/kea-dhcp4-leases.conf:/bootstrap.conf:ro
+
   # A host can't connect to a UNIX socket of a container on every platform, so
   # the tests reach the socket of kea over TCP.
   kea-socket:

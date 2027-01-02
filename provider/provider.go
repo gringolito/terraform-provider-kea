@@ -11,6 +11,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/provider"
 	"github.com/hashicorp/terraform-plugin-framework/provider/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
+	"github.com/hashicorp/terraform-plugin-framework/types"
 
 	"github.com/gringolito/terraform-provider-kea/client"
 )
@@ -43,8 +44,8 @@ func (p *keaProvider) Schema(_ context.Context, _ provider.SchemaRequest, resp *
 	resp.Schema = schema.Schema{
 		MarkdownDescription: "Manages the configuration of [ISC Kea](https://www.isc.org/kea/) servers.",
 		Blocks: map[string]schema.Block{
-			"dhcp4": daemonBlock("Connection to the DHCPv4 server. Required by the `kea_dhcp4_*` resources, "+
-				"unless the `KEA_DHCP4_*` environment variables are set.", "KEA_DHCP4"),
+			"dhcp4": daemonBlock("Connection to the DHCPv4 server. Required by the `kea_dhcp4_*` resources "+
+				"and data sources, unless the `KEA_DHCP4_*` environment variables are set.", "KEA_DHCP4"),
 		},
 	}
 }
@@ -65,7 +66,17 @@ func (p *keaProvider) Configure(ctx context.Context, req provider.ConfigureReque
 		return
 	}
 
-	resp.ResourceData = &providerData{dhcp4: dhcp4}
+	data := &providerData{dhcp4: dhcp4}
+	resp.ResourceData = data
+	resp.DataSourceData = data
+}
+
+func stringOrNull(value string) types.String {
+	if value == "" {
+		return types.StringNull()
+	}
+
+	return types.StringValue(value)
 }
 
 func dhcp4Client(configured any) (*client.Client, diag.Diagnostics) {
@@ -99,5 +110,7 @@ func (p *keaProvider) Resources(_ context.Context) []func() resource.Resource {
 }
 
 func (p *keaProvider) DataSources(_ context.Context) []func() datasource.DataSource {
-	return nil
+	return []func() datasource.DataSource{
+		newDHCP4LeasesDataSource,
+	}
 }

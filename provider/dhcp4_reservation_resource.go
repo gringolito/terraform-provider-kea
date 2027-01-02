@@ -297,7 +297,7 @@ func newDHCP4ReservationModel(r client.Reservation) *dhcp4ReservationModel {
 		ClientID:  hexValue{types.StringNull()},
 		DUID:      hexValue{types.StringNull()},
 		IPAddress: iptypes.NewIPv4AddressNull(),
-		Hostname:  types.StringNull(),
+		Hostname:  stringOrNull(r.Hostname),
 	}
 
 	if r.HWAddress != "" {
@@ -314,10 +314,6 @@ func newDHCP4ReservationModel(r client.Reservation) *dhcp4ReservationModel {
 
 	if r.IPAddress != "" {
 		model.IPAddress = iptypes.NewIPv4AddressValue(r.IPAddress)
-	}
-
-	if r.Hostname != "" {
-		model.Hostname = types.StringValue(r.Hostname)
 	}
 
 	return model
