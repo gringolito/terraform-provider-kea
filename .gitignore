@@ -15,3 +15,6 @@ dist/
 .env
 .idea/
 .vscode/
+
+# Created by testing/certs.sh
+testing/certs/
