@@ -90,6 +90,8 @@ start the DHCPv4 server from a configuration file that has:
   to;
 - the `libdhcp_host_cmds.so` hook library in `hooks-libraries`, needed by
   `kea_dhcp4_reservation`;
+- the `libdhcp_subnet_cmds.so` hook library in `hooks-libraries`, needed by
+  `kea_dhcp4_subnet`;
 - the `libdhcp_lease_cmds.so` hook library in `hooks-libraries`, needed only by the
   `kea_dhcp4_leases` data source.
 
@@ -114,6 +116,7 @@ start the DHCPv4 server from a configuration file that has:
     ],
     "hooks-libraries": [
       { "library": "libdhcp_host_cmds.so" },
+      { "library": "libdhcp_subnet_cmds.so" },
       { "library": "libdhcp_lease_cmds.so" }
     ]
   }
@@ -125,9 +128,8 @@ Before starting Kea, create the certificates, the server's key, and the files
 The user that runs Kea has to be able to read them all, and nobody else should read the key or the
 password. Kea 3.2 refuses to start with a user name or password written in the configuration file.
 
-The provider can't manage subnets or listening interfaces yet. Add your `subnet4` entries, each with
-its `id`, and `interfaces-config` to this file: a reservation needs its subnet to exist, and Kea
-serves no clients without an interface.
+The provider can't manage listening interfaces yet. Add `interfaces-config` to this file, because
+Kea serves no clients without an interface.
 
 ~> **Create this file only when it is missing.** From the first change on, Kea owns it:
 `config-write` replaces it with the running configuration, which holds what Terraform manages. A

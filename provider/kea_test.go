@@ -2,6 +2,7 @@ package provider_test
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"io"
@@ -73,7 +74,9 @@ func sendTo(t *testing.T, address, command string, arguments any) answer {
 		body = []byte(`{"command": "` + command + `"}`)
 	}
 
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, address, bytes.NewReader(body))
+	// Cleanups send commands too, after the test context is canceled.
+	req, err := http.NewRequestWithContext(context.WithoutCancel(t.Context()), http.MethodPost, address,
+		bytes.NewReader(body))
 	require.NoError(t, err)
 	req.Header.Set("Content-Type", "application/json")
 
@@ -105,11 +108,11 @@ func addReservation(t *testing.T, reservation map[string]any) {
 	mustSend(t, "reservation-add", map[string]any{"reservation": reservation, "operation-target": "memory"})
 }
 
-func deleteReservation(t *testing.T, subnetID int, hwAddress string) {
+func deleteReservation(t *testing.T, subnetID int, identifierType, identifier string) {
 	t.Helper()
 
 	mustSend(t, "reservation-del", map[string]any{
-		"subnet-id": subnetID, "identifier-type": "hw-address", "identifier": hwAddress, "operation-target": "memory",
+		"subnet-id": subnetID, "identifier-type": identifierType, "identifier": identifier, "operation-target": "memory",
 	})
 }
 
@@ -144,11 +147,12 @@ func savedConfig(t *testing.T) map[string]any {
 	require.EventuallyWithT(t, func(c *assert.CollectT) {
 		config = nil
 		require.NoError(c, json.Unmarshal(compose(t.Context(), t, "exec", "-T", "kea", "cat", keaConfigFile), &config))
-	}, 10*time.Second, 100*time.Millisecond)
+	}, time.Minute, 100*time.Millisecond)
 
 	return config
 }
 
+// reservations returns those of one subnet, by identifier as Kea writes it.
 func reservations(t *testing.T, config map[string]any, subnetID int) map[string]map[string]any {
 	t.Helper()
 
@@ -173,10 +177,10 @@ func reservations(t *testing.T, config map[string]any, subnetID int) map[string]
 		}
 
 		for _, reservation := range subnet.Reservations {
-			address, ok := reservation["hw-address"].(string)
+			identifier, ok := cmp.Or(reservation["hw-address"], reservation["client-id"], reservation["duid"]).(string)
 			require.True(t, ok)
 
-			found[address] = reservation
+			found[identifier] = reservation
 		}
 	}
 

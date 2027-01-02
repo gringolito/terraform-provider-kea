@@ -71,6 +71,14 @@ func (p *keaProvider) Configure(ctx context.Context, req provider.ConfigureReque
 	resp.DataSourceData = data
 }
 
+func stringOrNull(value string) types.String {
+	if value == "" {
+		return types.StringNull()
+	}
+
+	return types.StringValue(value)
+}
+
 func dhcp4Client(configured any) (*client.Client, diag.Diagnostics) {
 	var diags diag.Diagnostics
 
@@ -94,17 +102,10 @@ func dhcp4Client(configured any) (*client.Client, diag.Diagnostics) {
 	return data.dhcp4, diags
 }
 
-func stringOrNull(value string) types.String {
-	if value == "" {
-		return types.StringNull()
-	}
-
-	return types.StringValue(value)
-}
-
 func (p *keaProvider) Resources(_ context.Context) []func() resource.Resource {
 	return []func() resource.Resource{
 		newDHCP4ReservationResource,
+		newDHCP4SubnetResource,
 	}
 }
 

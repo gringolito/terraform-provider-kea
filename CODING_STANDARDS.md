@@ -68,8 +68,9 @@ Global settings and D2 have no commands of their own, so changing one means edit
 configuration. Keep the keys the provider doesn't know. Decoding the configuration into a struct and
 encoding it again drops them without an error.
 
-`config-get` also fills each subnet with values it only inherits. Leave those out of what is sent
-back, or later global changes stop reaching that subnet.
+`config-get` also fills each subnet with values it only inherits. Leave those out of a `config-set`,
+or later global changes stop reaching that subnet. An update of the subnet itself sends them back,
+because an override looks the same and leaving it out would lose it.
 
 ### One write at a time to each daemon
 

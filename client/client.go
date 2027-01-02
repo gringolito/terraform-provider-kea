@@ -81,6 +81,12 @@ func (e *UnsavedError) Unwrap() error {
 	return e.Err
 }
 
+// unchangedError is a change that failed before anything was sent to change the
+// server, so there is nothing to save and no doubt about what it has.
+type unchangedError struct {
+	error
+}
+
 // Client sends commands to one Kea daemon. Share one Client per daemon, because
 // it is what keeps two changes from running at the same time.
 type Client struct {
@@ -188,6 +194,10 @@ func (c *Client) write(ctx context.Context, change func(context.Context) error) 
 	ctx = context.WithoutCancel(ctx)
 
 	err := change(ctx)
+	if unchanged, ok := errors.AsType[*unchangedError](err); ok {
+		return unchanged.error
+	}
+
 	if _, rejected := errors.AsType[*Error](err); rejected {
 		return err
 	}

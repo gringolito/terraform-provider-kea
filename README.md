@@ -1,8 +1,8 @@
 # Terraform Provider for Kea
 
-A Terraform provider for the configuration of [ISC Kea](https://www.isc.org/kea/). It manages host
-reservations of the DHCPv4 server and reads its leases; the rest of what is planned is in the
-[open epics](https://github.com/gringolito/terraform-provider-kea/issues?q=is%3Aissue+label%3Atype%3Aepic).
+A Terraform provider for the configuration of [ISC Kea](https://www.isc.org/kea/). It manages
+subnets and host reservations of the DHCPv4 server and reads its leases; the rest of what is planned
+is in the [open epics](https://github.com/gringolito/terraform-provider-kea/issues?q=is%3Aissue+label%3Atype%3Aepic).
 
 The [provider documentation](docs/index.md) covers the connection settings and the configuration
 file the server has to start from. It is tested against Kea 3.0 and 3.2.
