@@ -409,6 +409,7 @@ func hasOtherSettings(pool settings) bool {
 	return false
 }
 
+// Kea accepts a prefix that strands reservations, then fails to load the configuration it saved.
 func checkReservations(subnet settings, newPrefix string) error {
 	var (
 		oldPrefix    string
