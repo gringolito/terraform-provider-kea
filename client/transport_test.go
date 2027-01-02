@@ -170,8 +170,9 @@ func TestHTTPSServerThatNeverAnswersLeavesTheChangeInDoubt(t *testing.T) {
 	// Closing the server waits for its handlers, so this runs first.
 	t.Cleanup(func() { close(release) })
 
-	c, err := client.New(url, client.WithTimeout(50*time.Millisecond),
-		client.WithTLSConfig(&tls.Config{MinVersion: tls.VersionTLS12, RootCAs: roots}))
+	c, err := client.New(url,
+		client.WithTLSConfig(&tls.Config{MinVersion: tls.VersionTLS12, RootCAs: roots}),
+		client.WithTimeout(50*time.Millisecond))
 	require.NoError(t, err)
 
 	err = c.DeleteReservation(t.Context(), key)

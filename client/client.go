@@ -106,17 +106,17 @@ func WithBasicAuth(username, password string) Option {
 // WithTLSConfig sets the trusted authorities and the client certificate for HTTPS.
 // It and WithHTTPClient each replace the HTTP client, so the last one wins.
 func WithTLSConfig(config *tls.Config) Option {
-	return func(c *Client) {
-		c.tls = config
-		c.http = &http.Client{
-			Timeout:   c.timeout,
-			Transport: &http.Transport{Proxy: http.ProxyFromEnvironment, TLSClientConfig: config},
-		}
-	}
+	return func(c *Client) { c.tls, c.http = config, nil }
 }
 
 func WithHTTPClient(httpClient *http.Client) Option {
 	return func(c *Client) { c.tls, c.http = nil, httpClient }
+}
+
+// WithTimeout sets how long each request waits for an answer, 30 seconds by
+// default. A client given to WithHTTPClient keeps its own timeout over HTTP.
+func WithTimeout(timeout time.Duration) Option {
+	return func(c *Client) { c.timeout = timeout }
 }
 
 // New returns a client for the control socket at address, which is
@@ -132,7 +132,6 @@ func New(address string, opts ...Option) (*Client, error) {
 
 	c := &Client{
 		address: address,
-		http:    &http.Client{Timeout: requestTimeout},
 		timeout: requestTimeout,
 		writing: make(chan struct{}, 1),
 	}
@@ -142,6 +141,14 @@ func New(address string, opts ...Option) (*Client, error) {
 
 	for _, opt := range opts {
 		opt(c)
+	}
+
+	if c.http == nil {
+		c.http = &http.Client{Timeout: c.timeout}
+
+		if c.tls != nil {
+			c.http.Transport = &http.Transport{Proxy: http.ProxyFromEnvironment, TLSClientConfig: c.tls}
+		}
 	}
 
 	return c, nil
