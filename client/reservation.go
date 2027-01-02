@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/hashicorp/terraform-plugin-log/tflog"
 )
@@ -12,23 +13,43 @@ import (
 // memoryTarget makes the host commands act on the server configuration instead of a hosts database.
 const memoryTarget = "memory"
 
-// ReservationKey identifies a DHCPv4 host reservation.
+// ReservationKey identifies a DHCPv4 host reservation by its subnet and one of
+// HWAddress, ClientID and DUID, written in a notation Kea accepts, such as 00:1a:2b:3c:4d:5e.
 type ReservationKey struct {
-	SubnetID uint32 `json:"subnet-id"`
-	// HWAddress is in a notation Kea accepts, such as 00:1a:2b:3c:4d:5e.
-	HWAddress string `json:"hw-address"`
+	SubnetID  uint32 `json:"subnet-id"`
+	HWAddress string `json:"hw-address,omitempty"`
+	ClientID  string `json:"client-id,omitempty"`
+	DUID      string `json:"duid,omitempty"`
+}
+
+// Identifier returns the identifier that is set, after Kea's name for its type.
+func (k ReservationKey) Identifier() (kind, value string) {
+	switch {
+	case k.ClientID != "":
+		return "client-id", k.ClientID
+	case k.DUID != "":
+		return "duid", k.DUID
+	default:
+		return "hw-address", k.HWAddress
+	}
 }
 
 func (k ReservationKey) String() string {
-	return fmt.Sprintf("reservation for %s in subnet %d", k.HWAddress, k.SubnetID)
+	kind, value := k.Identifier()
+
+	return fmt.Sprintf("reservation for %s %s in subnet %d", kind, value, k.SubnetID)
 }
 
 func (k ReservationKey) logContext(ctx context.Context) context.Context {
-	return tflog.SetField(tflog.SetField(ctx, "subnet_id", k.SubnetID), "hw_address", k.HWAddress)
+	kind, value := k.Identifier()
+
+	return tflog.SetField(tflog.SetField(ctx, "subnet_id", k.SubnetID), strings.ReplaceAll(kind, "-", "_"), value)
 }
 
 func (k ReservationKey) query() reservationQuery {
-	return reservationQuery{k.SubnetID, "hw-address", k.HWAddress, memoryTarget}
+	kind, value := k.Identifier()
+
+	return reservationQuery{k.SubnetID, kind, value, memoryTarget}
 }
 
 // Reservation is a host reservation. An empty IPAddress or Hostname means it has none.
