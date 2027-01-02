@@ -527,14 +527,14 @@ func TestAccDHCP4ReservationByOtherIdentifiers(t *testing.T) {
 		next, nextStored              string
 	}{
 		"client ID": {
-			"client_id", "client-id", 14,
-			"01:aa:bb:cc:14:01", "01-AA-BB-CC-14-01", "01AABBCC1401", "01AABBCC1401",
-			"01AABBCC1402", "01AABBCC1402",
+			"client_id", "client-id", 20,
+			"01:aa:bb:cc:20:01", "01-AA-BB-CC-20-01", "01AABBCC2001", "01AABBCC2001",
+			"01AABBCC2002", "01AABBCC2002",
 		},
 		"DUID": {
-			"duid", "duid", 15,
-			"00:01:aa:bb:15:01", "00-01-AA-BB-15-01", "0001AABB1501", "00:01:aa:bb:15:01",
-			"0001AABB1502", "00:01:aa:bb:15:02",
+			"duid", "duid", 21,
+			"00:01:aa:bb:21:01", "00-01-AA-BB-21-01", "0001AABB2101", "00:01:aa:bb:21:01",
+			"0001AABB2102", "00:01:aa:bb:21:02",
 		},
 	}
 
@@ -612,12 +612,12 @@ func TestAccDHCP4ReservationImportByOtherIdentifiers(t *testing.T) {
 		id                          string
 	}{
 		"client ID": {
-			"client_id", "client-id", 16,
-			"01:aa:bb:cc:16:01", "01AABBCC1601", "01-AA-BB-CC-16-01", "16/client-id/01:aa:bb:cc:16:01",
+			"client_id", "client-id", 22,
+			"01:aa:bb:cc:22:01", "01AABBCC2201", "01-AA-BB-CC-22-01", "22/client-id/01:aa:bb:cc:22:01",
 		},
 		"DUID": {
-			"duid", "duid", 17,
-			"00:01:aa:bb:17:01", "0001AABB1701", "00-01-AA-BB-17-01", "17/duid/00:01:aa:bb:17:01",
+			"duid", "duid", 23,
+			"00:01:aa:bb:23:01", "0001AABB2301", "00-01-AA-BB-23-01", "23/duid/00:01:aa:bb:23:01",
 		},
 	}
 
@@ -651,22 +651,22 @@ func TestAccDHCP4ReservationImportByOtherIdentifiers(t *testing.T) {
 }
 
 func TestAccDHCP4ReservationIdentifierTypeChange(t *testing.T) {
-	const address = "10.10.18.10"
+	const address = "10.10.24.10"
 
 	step := func(attribute, value, stored string) resource.TestStep {
 		return resource.TestStep{
-			Config:           identifierConfig(18, attribute, value, address),
+			Config:           identifierConfig(24, attribute, value, address),
 			ConfigPlanChecks: expectAction(plancheck.ResourceActionReplace),
-			Check:            checkOnlyReservation(t, 18, stored, address),
+			Check:            checkOnlyReservation(t, 24, stored, address),
 		}
 	}
 	// An identifier that is only known while applying.
 	computed := `
 resource "terraform_data" "duid" {
-  input = "00:01:aa:bb:18:03"
+  input = "00:01:aa:bb:24:03"
 }
 resource "kea_dhcp4_reservation" "test" {
-  subnet_id  = 18
+  subnet_id  = 24
   duid       = terraform_data.duid.output
   ip_address = "` + address + `"
 }
@@ -674,15 +674,15 @@ resource "kea_dhcp4_reservation" "test" {
 
 	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: protoV6ProviderFactories,
-		CheckDestroy:             checkSubnetEmpty(t, 18),
+		CheckDestroy:             checkSubnetEmpty(t, 24),
 		Steps: []resource.TestStep{
-			{Config: identifierConfig(18, "hw_address", "aa:bb:cc:00:18:01", address)},
-			step("client_id", "aa:bb:cc:00:18:01", "AABBCC001801"),
-			step("duid", "aa:bb:cc:00:18:01", "aa:bb:cc:00:18:01"),
-			step("hw_address", "aa:bb:cc:00:18:01", "aa:bb:cc:00:18:01"),
+			{Config: identifierConfig(24, "hw_address", "aa:bb:cc:00:24:01", address)},
+			step("client_id", "aa:bb:cc:00:24:01", "AABBCC002401"),
+			step("duid", "aa:bb:cc:00:24:01", "aa:bb:cc:00:24:01"),
+			step("hw_address", "aa:bb:cc:00:24:01", "aa:bb:cc:00:24:01"),
 			{
 				Config: providerConfig + computed,
-				Check:  checkOnlyReservation(t, 18, "00:01:aa:bb:18:03", address),
+				Check:  checkOnlyReservation(t, 24, "00:01:aa:bb:24:03", address),
 			},
 		},
 	})
@@ -733,7 +733,7 @@ func TestAccDHCP4ReservationIdentifierLengths(t *testing.T) {
 	} {
 		config += fmt.Sprintf(`
 resource "kea_dhcp4_reservation" %q {
-  subnet_id = 19
+  subnet_id = 25
   %s = %q
 }
 `, name, identifier.attribute, identifier.value)
@@ -741,11 +741,11 @@ resource "kea_dhcp4_reservation" %q {
 
 	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: protoV6ProviderFactories,
-		CheckDestroy:             checkSubnetEmpty(t, 19),
+		CheckDestroy:             checkSubnetEmpty(t, 25),
 		Steps: []resource.TestStep{{
 			Config: config,
 			Check: func(*terraform.State) error {
-				assert.Len(t, reservations(t, savedConfig(t), 19), 4)
+				assert.Len(t, reservations(t, savedConfig(t), 25), 4)
 
 				return nil
 			},
